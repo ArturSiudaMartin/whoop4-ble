@@ -44,7 +44,7 @@ class IngestRepository(private val db: BloopDatabase, private val keepRawPackets
             if (keepRawPackets()) raws.add(RawPacketEntity(0, device, receivedAtUtcMs, pkt.type, f, hash64(f), syncRunId))
             when (pkt.type) {
                 PacketType.HISTORICAL_DATA -> {
-                    val r = HistoricalParser.parse(pkt.data)
+                    val r = HistoricalParser.parse(pkt)
                     if (r == null) { rejected++; continue }
                     records++
                     val ts = r.timestamp * 1000

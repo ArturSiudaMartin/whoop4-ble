@@ -271,6 +271,7 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var changingType by remember { mutableStateOf(false) }
+    var editingTimes by remember { mutableStateOf(false) }
     var selectedZone by remember { mutableStateOf<Int?>(null) }
     var stravaState by remember { mutableStateOf<String?>(null) }
     var stravaBusy by remember { mutableStateOf(false) }
@@ -399,6 +400,7 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
             }
         }
 
+        SecondaryButton(if (running) "Change start time" else "Change start / end time", Modifier.fillMaxWidth()) { editingTimes = true }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("Rename", Modifier.weight(1f)) { renaming = true }
             SecondaryButton("Delete", Modifier.weight(1f)) { deleting = true }
@@ -410,6 +412,13 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
     if (changingType) ActivityPicker(emptyList(), onDismiss = { changingType = false }) { t ->
         changingType = false
         app.scope.launch { app.db.activities().update(a.copy(type = t.key)); app.recomputeFrom(a.startUtcMs) }
+    }
+    if (editingTimes) EditTimesDialog(a, onStrava = stravaId != null, onDismiss = { editingTimes = false }) { from, to ->
+        editingTimes = false
+        app.scope.launch {
+            app.db.activities().update(a.copy(startUtcMs = from, endUtcMs = to))
+            app.recomputeFrom(minOf(from, a.startUtcMs))   // strain of the old and the new days
+        }
     }
     if (renaming) NameDialog("Rename", "Save", initial = a.name.orEmpty(), placeholder = type.label, onDismiss = { renaming = false }) { name ->
         renaming = false
@@ -665,6 +674,75 @@ private fun PastSessionDialog(recent: List<ActivityType>, onDismiss: () -> Unit,
     )
 
     if (choosingType) ActivityPicker(recent, onDismiss = { choosingType = false }) { type = it; choosingType = false }
+    picking?.let { which ->
+        val t = if (which == 0) start else end
+        val state = rememberTimePickerState(t.hour, t.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { picking = null },
+            confirmButton = { TextButton({ LocalTime.of(state.hour, state.minute).let { if (which == 0) start = it else end = it }; picking = null }) { Text("Set") } },
+            dismissButton = { TextButton({ picking = null }) { Text("Cancel") } },
+            text = { TimePicker(state) },
+            containerColor = BloopColors.Surface,
+        )
+    }
+}
+
+/**
+ * Changes when a saved activity started and ended (only the start while it is still running). The end is on
+ * the start's day, or the next day when it is earlier than the start (an activity past midnight).
+ */
+@Composable
+private fun EditTimesDialog(a: ActivitySessionEntity, onStrava: Boolean, onDismiss: () -> Unit, onConfirm: (Long, Long?) -> Unit) {
+    val zone = ZoneId.systemDefault()
+    val running = a.endUtcMs == null
+    val s0 = Instant.ofEpochMilli(a.startUtcMs).atZone(zone)
+    val e0 = a.endUtcMs?.let { Instant.ofEpochMilli(it).atZone(zone) }
+    var date by remember { mutableStateOf(s0.toLocalDate()) }
+    var start by remember { mutableStateOf(s0.toLocalTime().withSecond(0).withNano(0)) }
+    var end by remember { mutableStateOf((e0 ?: s0).toLocalTime().withSecond(0).withNano(0)) }
+    var picking by remember { mutableStateOf<Int?>(null) }   // 0 = start, 1 = end
+    // Unchanged minutes keep their original seconds, so opening and saving without edits changes nothing.
+    fun ms(d: LocalDate, t: LocalTime, orig: java.time.ZonedDateTime?): Long =
+        if (orig != null && orig.toLocalDate() == d && orig.toLocalTime().withSecond(0).withNano(0) == t) orig.toInstant().toEpochMilli()
+        else d.atTime(t).atZone(zone).toInstant().toEpochMilli()
+    val now = System.currentTimeMillis()
+    val from = ms(date, start, s0)
+    val to = if (running) null else ms(if (end > start) date else date.plusDays(1), end, e0)
+    val error = when {
+        from > now -> "The activity can't start in the future."
+        to != null && to > now -> "The activity can't end in the future."
+        to != null && to <= from -> "The end must be after the start."
+        else -> null
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (running) "Change start time" else "Change times") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Day", modifier = Modifier.weight(1f))
+                    TextButton({ date = date.minusDays(1) }) { Text("‹") }
+                    Text(when (date) { LocalDate.now() -> "Today"; LocalDate.now().minusDays(1) -> "Yesterday"; else -> date.format(DateTimeFormatter.ofPattern("EEE d MMM")) })
+                    TextButton({ date = date.plusDays(1) }, enabled = date < LocalDate.now()) { Text("›") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Start", modifier = Modifier.weight(1f)); TextButton({ picking = 0 }) { Text(start.toString()) }
+                }
+                if (!running) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("End" + if (end <= start) " (next day)" else "", modifier = Modifier.weight(1f)); TextButton({ picking = 1 }) { Text(end.toString()) }
+                }
+                if (to != null && error == null) Text("Duration " + elapsed(to - from), color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                error?.let { Text(it, color = BloopColors.Strain, style = MaterialTheme.typography.labelSmall) }
+                if (onStrava) Text("Already uploaded to Strava: change the times there too, Bloop can't update it.",
+                    color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+            }
+        },
+        confirmButton = { TextButton({ onConfirm(from, to) }, enabled = error == null) { Text("Save") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        containerColor = BloopColors.Surface,
+    )
+
     picking?.let { which ->
         val t = if (which == 0) start else end
         val state = rememberTimePickerState(t.hour, t.minute, is24Hour = true)

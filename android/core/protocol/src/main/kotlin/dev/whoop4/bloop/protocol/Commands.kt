@@ -7,6 +7,9 @@ object CommandNumber {
     const val ABORT_HISTORICAL_TRANSMITS = 0x14
     const val SEND_HISTORICAL_DATA = 0x16
     const val HISTORICAL_DATA_RESULT = 0x17
+    /** WHOOP 5.0: sent before SEND_HISTORICAL_DATA (whoop-vault's drain sequence); EXIT afterwards. */
+    const val ENTER_HIGH_FREQ_SYNC = 0x60
+    const val EXIT_HIGH_FREQ_SYNC = 0x61
 }
 
 /**
@@ -34,4 +37,20 @@ object Commands {
      */
     fun historicalDataResult(trim: Long): ByteArray =
         cmd(CommandNumber.HISTORICAL_DATA_RESULT, byteArrayOf(0x01) + Framing.u32le(trim) + Framing.u32le(0))
+
+    // ---- WHOOP 5.0 (return 5.0 frames). Sources: whoop-vault (drain sequence) and LeonardSEO/wearable5.0 (ACK).
+    private fun cmd5(c: Int, data: ByteArray = ByteArray(0)) = Framing.frame5(PacketType.COMMAND, 0, c, data)
+
+    /** SET_CLOCK (id 10, still accepted by 5.0 per whoop-vault): [u32 LE Unix s][0x00 = UTC]. */
+    fun setClock5(epochSeconds: Long): ByteArray = cmd5(CommandNumber.SET_CLOCK, Framing.u32le(epochSeconds) + byteArrayOf(0x00))
+    fun enterHighFreqSync5(): ByteArray = cmd5(CommandNumber.ENTER_HIGH_FREQ_SYNC)
+    fun exitHighFreqSync5(): ByteArray = cmd5(CommandNumber.EXIT_HIGH_FREQ_SYNC)
+    fun sendHistoricalData5(): ByteArray = cmd5(CommandNumber.SEND_HISTORICAL_DATA)
+    fun abortHistoricalTransmits5(): ByteArray = cmd5(CommandNumber.ABORT_HISTORICAL_TRANSMITS)
+
+    /** 5.0 ACK: [0x01] + the 8-byte HISTORY_END token echoed verbatim. Only after the batch is stored. */
+    fun historicalDataResult5(token: ByteArray): ByteArray {
+        require(token.size == 8) { "HISTORY_END token must be 8 bytes" }
+        return cmd5(CommandNumber.HISTORICAL_DATA_RESULT, byteArrayOf(0x01) + token)
+    }
 }

@@ -10,7 +10,10 @@ import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import dev.whoop4.bloop.protocol.WhoopUuids
 import kotlinx.coroutines.CompletableDeferred
@@ -97,6 +100,38 @@ class GattClient(private val context: Context, private val log: DebugLog) {
         if (st != BluetoothGatt.GATT_SUCCESS) throw GattException("service discovery failed (status $st)")
         log.i("services: " + services.joinToString { it.uuid.toString().take(8) })
     }
+
+    /**
+     * Makes sure the phone is bonded (paired) with [address]. A WHOOP 5.0 refuses commands from an unbonded
+     * phone, so Bloop asks Android to pair: the user sees the system pairing prompt once. Returns true if bonded.
+     */
+    suspend fun ensureBonded(address: String, timeoutMs: Long = 60_000): Boolean {
+        val device = manager?.adapter?.getRemoteDevice(address) ?: return false
+        if (device.bondState == BluetoothDevice.BOND_BONDED) return true
+        val done = CompletableDeferred<Boolean>()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                @Suppress("DEPRECATION") val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                if (d?.address != address) return
+                when (i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
+                    BluetoothDevice.BOND_BONDED -> done.complete(true)
+                    BluetoothDevice.BOND_NONE -> done.complete(false)
+                }
+            }
+        }
+        val filter = IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        else context.registerReceiver(receiver, filter)
+        return try {
+            log.i("bonding with $address (accept the pairing prompt)…")
+            if (!device.createBond() && device.bondState != BluetoothDevice.BOND_BONDING) return device.bondState == BluetoothDevice.BOND_BONDED
+            (withTimeoutOrNull(timeoutMs) { done.await() } ?: false).also { log.i("bonding ${if (it) "done" else "failed or timed out"}") }
+        } finally { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    /** First characteristic of [service] whose UUID starts with [prefix] (e.g. "fd4b0002"). */
+    fun characteristicByPrefix(service: UUID, prefix: String): BluetoothGattCharacteristic? =
+        gatt?.getService(service)?.characteristics?.firstOrNull { it.uuid.toString().startsWith(prefix, ignoreCase = true) }
 
     /** Re-runs service discovery (used when a service may only appear after a command). */
     suspend fun rediscover(): Boolean = op("discoverServices", 15_000) { it.discoverServices() } == BluetoothGatt.GATT_SUCCESS

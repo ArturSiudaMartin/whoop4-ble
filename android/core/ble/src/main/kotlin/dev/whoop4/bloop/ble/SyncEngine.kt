@@ -27,6 +27,8 @@ interface BandLink {
     suspend fun connect()
     suspend fun disconnect()
     suspend fun write(frame: ByteArray)
+    /** True when the connected band is a WHOOP 5.0 / MG (different framing and sync handshake). */
+    val gen5: Boolean get() = false
 }
 
 /** Durable storage for a sync. [storeBatch] must only return once the frames are committed. */
@@ -184,7 +186,17 @@ class SyncEngine(
         }
 
         val nowS = nowMs() / 1000
-        if (send("SET_CLOCK($nowS)", Commands.setClock(nowS))) {
+        val gen5 = link.gen5
+        if (gen5) {
+            // WHOOP 5.0 (whoop-vault's sequence): SET_CLOCK, ENTER_HIGH_FREQ_SYNC, SEND_HISTORICAL_DATA. No GET_CLOCK.
+            if (send("SET_CLOCK($nowS) [5.0]", Commands.setClock5(nowS))) {
+                delay(300)
+                if (send("ENTER_HIGH_FREQ_SYNC [5.0]", Commands.enterHighFreqSync5())) {
+                    delay(500)
+                    send("SEND_HISTORICAL_DATA [5.0]", Commands.sendHistoricalData5())
+                }
+            }
+        } else if (send("SET_CLOCK($nowS)", Commands.setClock(nowS))) {
             delay(300)
             if (send("SEND_HISTORICAL_DATA", Commands.sendHistoricalData())) {
                 delay(800)
@@ -209,7 +221,7 @@ class SyncEngine(
             when (pkt.type) {
                 PacketType.HISTORICAL_DATA -> {
                     pending.add(f)
-                    val r = HistoricalParser.parse(pkt.data)
+                    val r = HistoricalParser.parse(pkt)
                     if (historicalLogged < 3) { historicalLogged++; log.rx("HISTORICAL ${f.hex()} -> ${r ?: "rejected"}") }
                     p = p.copy(packets = p.packets + 1, latestRecordUtcS = maxOf(p.latestRecordUtcS ?: 0, r?.timestamp ?: 0).takeIf { it > 0 })
                     if (pending.size >= config.commitEveryFrames) commit()   // bounded memory; no ACK without HISTORY_END
@@ -223,7 +235,11 @@ class SyncEngine(
                         MetadataType.HISTORY_END -> {
                             commit()   // durable BEFORE the ACK lets the band discard the batch
                             p = p.copy(batches = p.batches + 1, lastTrim = m.trim ?: p.lastTrim)
-                            if (!readOnly && m.trim != null) send("HISTORICAL_DATA_RESULT(trim=${m.trim})", Commands.historicalDataResult(m.trim!!), quiet = !verbose())
+                            if (!readOnly && gen5) {
+                                val tok = m.endToken
+                                if (tok != null) send("HISTORICAL_DATA_RESULT [5.0] (trim=${m.trim})", Commands.historicalDataResult5(tok), quiet = !verbose())
+                                else log.w("5.0 HISTORY_END without an 8-byte token: not ACKed ${f.hex()}")
+                            } else if (!readOnly && m.trim != null) send("HISTORICAL_DATA_RESULT(trim=${m.trim})", Commands.historicalDataResult(m.trim!!), quiet = !verbose())
                             batchesThisPass++
                             if (batchesThisPass % SUMMARY_EVERY == 0) log.i(
                                 "pass ${p.pass}: $batchesThisPass batches, trim=${p.lastTrim}, ${p.packets} records received, " +
@@ -258,7 +274,10 @@ class SyncEngine(
                 else -> if (otherLogged++ < 5) log.rx("type=0x%02x cmd=0x%02x %s".format(pkt.type, pkt.cmd, pkt.data.hex()))
             }
         }
-        if (stopRequested && link.isConnected) runCatching { send("ABORT_HISTORICAL_TRANSMITS", Commands.abortHistoricalTransmits()) }
+        if (stopRequested && link.isConnected) runCatching {
+            send("ABORT_HISTORICAL_TRANSMITS", if (gen5) Commands.abortHistoricalTransmits5() else Commands.abortHistoricalTransmits())
+        }
+        if (gen5 && link.isConnected) runCatching { send("EXIT_HIGH_FREQ_SYNC [5.0]", Commands.exitHighFreqSync5()) }
         commit()   // anything after the last HISTORY_END is stored but not ACKed: the band will send it again
         collector.cancel()
         inbox.close()

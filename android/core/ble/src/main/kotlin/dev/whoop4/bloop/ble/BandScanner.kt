@@ -25,7 +25,7 @@ data class FoundDevice(
 
 /**
  * Finds bands: the ones already connected or paired at OS level (they stop advertising, e.g. while the
- * Whoop app or a browser tab holds them) plus a live scan. Identified by the Whoop service UUID or a name
+ * Whoop app or a browser tab holds them) plus a live scan. Identified by the WHOOP 4.0 or 5.0 service UUID or a name
  * containing "WHOOP", as in scan.py.
  */
 @SuppressLint("MissingPermission")
@@ -51,7 +51,8 @@ class BandScanner(private val context: Context, private val log: DebugLog) {
             override fun onScanResult(type: Int, r: ScanResult) {
                 results++
                 val name = r.scanRecord?.deviceName ?: r.device.name
-                val whoop = isWhoopName(name) || r.scanRecord?.serviceUuids?.contains(ParcelUuid(WhoopUuids.SERVICE)) == true
+                val uuids = r.scanRecord?.serviceUuids.orEmpty()
+                val whoop = isWhoopName(name) || ParcelUuid(WhoopUuids.SERVICE) in uuids || ParcelUuid(WhoopUuids.SERVICE_5) in uuids
                 val prev = found[r.device.address]
                 if (prev == null || prev.via == "nearby") found[r.device.address] = FoundDevice(r.device.address, name ?: prev?.name, r.rssi, whoop, "nearby")
                 publish()

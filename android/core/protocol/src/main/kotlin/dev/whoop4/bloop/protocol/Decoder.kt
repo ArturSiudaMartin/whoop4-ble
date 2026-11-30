@@ -25,9 +25,16 @@ private fun ByteArray.slice(from: Int, to: Int): ByteArray {
 
 internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-/** One framed notification: payload = [type][seq][cmd][data…]. */
-class Packet(val type: Int, val seq: Int, val cmd: Int, val data: ByteArray) {
+/**
+ * One framed notification: payload = [type][seq][cmd][data…]. [gen5] = it came in a WHOOP 5.0 frame; there
+ * `seq` is the record layout for HISTORICAL_DATA, and most packets match the 4.0 inner layout from `cmd` on.
+ */
+class Packet(val type: Int, val seq: Int, val cmd: Int, val data: ByteArray, val gen5: Boolean = false) {
     companion object {
+        /** A WHOOP 5.0 header: 0xAA 0x01 and a CRC-16/MODBUS of bytes 0-5 in bytes 6-7. */
+        fun isGen5Header(raw: ByteArray): Boolean =
+            raw.size >= 8 && raw.u8(0) == Framing.SOF && raw.u8(1) == 0x01 && Crc.crc16(raw, 0, 6) == raw.u16(6)
+
         /**
          * Mirrors `WhoopPacket.from_data`: requires SOF 0xAA and ≥ 8 bytes; the payload is
          * raw[4 : 4 + len - 4] (clamped, as Python slicing is); returns null if the payload is < 3 bytes.
@@ -35,6 +42,11 @@ class Packet(val type: Int, val seq: Int, val cmd: Int, val data: ByteArray) {
          */
         fun parse(raw: ByteArray): Packet? {
             if (raw.size < 8 || raw.u8(0) != Framing.SOF) return null
+            if (isGen5Header(raw)) {
+                val inner = raw.slice(8, 8 + raw.u16(2) - 4)
+                if (inner.size < 3) return null
+                return Packet(inner.u8(0), inner.u8(1), inner.u8(2), inner.copyOfRange(3, inner.size), gen5 = true)
+            }
             val len = raw.u16(1)
             val payload = raw.slice(4, 4 + len - 4)
             if (payload.size < 3) return null
@@ -60,6 +72,38 @@ data class HistoricalRecord(
 object HistoricalParser {
     const val TS_MIN = 1577836800L   // 2020-01-01
     const val TS_MAX = 1893456000L   // 2030-01-01
+
+    /** WHOOP 5.0 record layout carrying heart rate ("biometric summary"); other layouts are raw sensor data. */
+    const val GEN5_LAYOUT_BIOMETRIC = 18
+
+    fun parse(pkt: Packet): HistoricalRecord? = if (pkt.gen5) parseGen5(pkt) else parse(pkt.data)
+
+    /**
+     * WHOOP 5.0 layout 18 (offsets in `data`, i.e. frame offset - 11): record index @0, Unix s @4, subsec @8,
+     * HR @11, RR count @12, RR u16 in **ms** @13 (up to 4), gravity float32 x/y/z @34/38/42.
+     * From the community schema (LeonardSEO/wearable5.0, MIT), checked against its captured golden frame.
+     */
+    fun parseGen5(pkt: Packet): HistoricalRecord? {
+        if (pkt.type != PacketType.HISTORICAL_DATA || pkt.seq != GEN5_LAYOUT_BIOMETRIC) return null
+        val d = pkt.data
+        if (d.size < 13) return null
+        val timestamp = d.u32(4)
+        val hr = d.u8(11)
+        if (timestamp < TS_MIN || timestamp > TS_MAX) return null
+        if (hr == 0 || hr > 220) return null
+        val rr = ArrayList<Int>(4)
+        val n = d.u8(12)
+        if (n in 1..4 && d.size >= 13 + n * 2) for (i in 0 until n) {
+            val ms = d.u16(13 + i * 2)
+            if (ms in 200..2500) rr.add(ms)
+        }
+        var accel: Accel? = null
+        if (d.size >= 46) {
+            val x = d.f32(34); val y = d.f32(38); val z = d.f32(42)
+            if (listOf(x, y, z).all { it > -100f && it < 100f }) accel = Accel(x, y, z)
+        }
+        return HistoricalRecord(sequence = d.u32(0), timestamp = timestamp, subsec = d.u16(8), flags = null, hr = hr, rrMs = rr, accel = accel)
+    }
 
     fun parse(d: ByteArray): HistoricalRecord? {
         if (d.size < 15) return null
@@ -146,7 +190,8 @@ object EventParser {
                 val pct = p.u32(1) / 10.0
                 if (pct in 0.0..100.0) {
                     val temp = p.u16(5) / 100.0
-                    base.copy(name = "battery", batteryPct = pct, skinTempC = if (temp in 20.0..45.0) temp else null)
+                    // On 5.0 bytes 5-6 are millivolts (e.g. 3927), not a temperature.
+                    base.copy(name = "battery", batteryPct = pct, skinTempC = if (!pkt.gen5 && temp in 20.0..45.0) temp else null)
                 } else base.copy(name = "battery_unparsed")
             }
             t == EventType.TEMPERATURE_LEVEL && p.size >= 2 -> {
@@ -171,7 +216,11 @@ object MetadataType {
 }
 
 /** METADATA (0x31). Offsets as in server.py / drain.py: start/end @4/@8, trim @10. */
-data class Metadata(val kind: Int, val startOffset: Long? = null, val endOffset: Long? = null, val trim: Long? = null)
+data class Metadata(
+    val kind: Int, val startOffset: Long? = null, val endOffset: Long? = null, val trim: Long? = null,
+    /** HISTORY_END bytes 10-17 (trim u32 + write-wrap u32): a WHOOP 5.0 band wants them echoed verbatim in the ACK. */
+    val endToken: ByteArray? = null,
+)
 
 object MetadataParser {
     fun parse(pkt: Packet): Metadata? {
@@ -179,7 +228,8 @@ object MetadataParser {
         val d = pkt.data
         return when {
             pkt.cmd == MetadataType.HISTORY_START && d.size >= 12 -> Metadata(pkt.cmd, startOffset = d.u32(4), endOffset = d.u32(8))
-            pkt.cmd == MetadataType.HISTORY_END && d.size >= 14 -> Metadata(pkt.cmd, trim = d.u32(10))
+            pkt.cmd == MetadataType.HISTORY_END && d.size >= 14 ->
+                Metadata(pkt.cmd, trim = d.u32(10), endToken = if (d.size >= 18) d.copyOfRange(10, 18) else null)
             else -> Metadata(pkt.cmd)
         }
     }
@@ -192,7 +242,8 @@ data class ClockResponse(val hwRtc: Long?, val subsecTicks: Int?) {
 
 object ClockParser {
     fun parse(pkt: Packet): ClockResponse? {
-        if (pkt.type != PacketType.COMMAND_RESPONSE || pkt.cmd != CommandNumber.GET_CLOCK) return null
+        // The 5.0 reply layout is not known well enough to trust (Bloop doesn't ask a 5.0 band for its clock).
+        if (pkt.type != PacketType.COMMAND_RESPONSE || pkt.cmd != CommandNumber.GET_CLOCK || pkt.gen5) return null
         val d = pkt.data
         return ClockResponse(if (d.size >= 6) d.u32(2) else null, if (d.size >= 8) d.u16(6) else null)
     }
@@ -273,14 +324,17 @@ class FrameAssembler(private val onFrame: (ByteArray) -> Unit) {
     private var total = 0
 
     companion object {
-        fun isFrameStart(chunk: ByteArray): Boolean =
+        fun isFrameStart(chunk: ByteArray): Boolean = Packet.isGen5Header(chunk) ||
             chunk.size >= 4 && chunk.u8(0) == Framing.SOF && Crc.crc8(byteArrayOf(chunk[1], chunk[2])) == chunk.u8(3)
+
+        /** Whole frame length announced by a frame start (4.0: 4 + len; 5.0: 8 + len). */
+        fun frameLength(chunk: ByteArray): Int = if (Packet.isGen5Header(chunk)) 8 + chunk.u16(2) else 4 + chunk.u16(1)
     }
 
     fun feed(chunk: ByteArray) {
         if (chunk.isEmpty()) return
         if (isFrameStart(chunk)) {
-            val t = 4 + chunk.u16(1)
+            val t = frameLength(chunk)
             if (t > 4096) { buf = null; return }
             if (chunk.size >= t) { buf = null; onFrame(chunk.copyOf(t)); return }
             buf = java.io.ByteArrayOutputStream().also { it.write(chunk) }

@@ -145,6 +145,18 @@ samples are used. A metric that can't be computed is deleted for that day rather
 - v0.2.1 records crashes and the previous process's exit reason in the debug log, and asks before
   stopping a sync (the button replaces "Sync now", so a double tap stopped one).
 
+### WHOOP 5.0 / MG support (v0.5.0, untested on a real 5.0 band)
+
+Bloop detects the band generation from its Bluetooth services on every connect:
+
+- **Service** `fd4b0001-cce1-4033-93ce-002d5875f58a`. Commands go to `fd4b0002`; notifications come from `fd4b0003` (responses), `fd4b0004` (events) and `fd4b0005` (data).
+- **Framing**: `[AA][01][len u16][00][01][CRC-16/MODBUS of bytes 0-5][inner, padded to 4][CRC-32]`. Bloop builds 4.0 commands, and `WhoopLink.write` re-encodes them for a 5.0 band.
+- **Pairing**: a 5.0 band refuses commands from a phone it isn't bonded with. Bloop asks Android to pair, which shows the system prompt once. The official app must not be holding the band.
+- **Sync**: SET_CLOCK, then ENTER_HIGH_FREQ_SYNC (0x60), then SEND_HISTORICAL_DATA. Each HISTORY_END is ACKed with `[01]` plus its 8-byte token echoed back, and the sync ends with EXIT_HIGH_FREQ_SYNC. Bloop does not send GET_CLOCK to a 5.0 band.
+- **Records**: heart rate, RR intervals (in ms) and gravity come from layout-18 records. Other layouts (raw optical, IMU) are stored raw only.
+
+Sources: the MIT-licensed community schema and captured frames at github.com/LeonardSEO/wearable5.0, and github.com/Sophonbot0/whoop-vault. `Gen5Test` checks the code against those captured frames.
+
 ### Known issues / notes
 
 - Current AndroidX libraries require `compileSdk = 37`. AGP 9.1 officially recommends up to 36 and prints a warning; the
