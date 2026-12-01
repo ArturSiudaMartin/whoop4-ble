@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ScrollState
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -120,14 +123,17 @@ fun HomeScreen(onOpenSession: (Long) -> Unit = {}) {
 @Composable
 fun RecoveryScreen() {
     val days = rememberDays()
-    val today = days.firstOrNull()?.takeIf { it.first == LocalDate.now() }?.second.orEmpty()
-    val baseline = days.drop(1).take(RecoveryModel.BASELINE_DAYS)
-    Page {
+    val pick = rememberPickedDay()
+    val day = pick.day
+    val today = days.firstOrNull { it.first == day }?.second.orEmpty()
+    val baseline = days.filter { it.first < day }.take(RecoveryModel.BASELINE_DAYS)
+    Page(pick.scroll) {
+        pick.Banner()
         val rec = today[MetricKeys.RECOVERY]?.value
         BigRing("Recovery", recoveryColor(rec), rec?.let { it / 100 }, rec?.let { "%.0f%%".format(it) })
         rec?.let { Text(recoveryMeaning(it), color = recoveryColor(it), style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
-        if (today[MetricKeys.RECOVERY] == null) CalibratingNote(nightsWithBaseline(days))
+        if (today[MetricKeys.RECOVERY] == null && pick.isToday) CalibratingNote(nightsWithBaseline(days))
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 MetricRow("HRV (RMSSD)", today[MetricKeys.HRV_RMSSD]) { "%.0f ms".format(it) }
@@ -137,8 +143,9 @@ fun RecoveryScreen() {
                 MetricRow("Sleep performance", today[MetricKeys.SLEEP_PERFORMANCE]) { "%.0f%%".format(it * 100) }
             }
         }
-        History("Last 14 days", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0, colorOf = ::recoveryColor) { "%.0f%%".format(it) }
-        History("HRV", days.take(14), MetricKeys.HRV_RMSSD, BloopColors.Recovery, null) { "%.0f ms".format(it) }
+        History("Last 14 days (tap a day to open it)", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0, colorOf = ::recoveryColor,
+            selected = pick.picked, onPick = pick::open) { "%.0f%%".format(it) }
+        History("HRV", days.take(14), MetricKeys.HRV_RMSSD, BloopColors.Recovery, null, selected = pick.picked, onPick = pick::open) { "%.0f ms".format(it) }
         InfoCard("How recovery works", "Last night's HRV (ln RMSSD) and resting heart rate as z-scores against your previous 28 days, plus sleep performance, " +
             "mapped to 1–99 %. 50 % is a typical night for you. Shown once ${RecoveryModel.MIN_NIGHTS} nights have HRV and resting HR.")
     }
@@ -147,10 +154,12 @@ fun RecoveryScreen() {
 @Composable
 fun SleepScreen() {
     val days = rememberDays()
-    val today = days.firstOrNull()?.takeIf { it.first == LocalDate.now() }?.second.orEmpty()
-    Page {
+    val pick = rememberPickedDay()
+    val today = days.firstOrNull { it.first == pick.day }?.second.orEmpty()
+    Page(pick.scroll) {
+        pick.Banner()
         BigRing("Sleep performance", BloopColors.Sleep, today[MetricKeys.SLEEP_PERFORMANCE]?.value, today[MetricKeys.SLEEP_PERFORMANCE]?.let { "%.0f%%".format(it.value * 100) })
-        LastNightData(today[MetricKeys.SLEEP_END]?.value?.toLong())
+        if (pick.isToday) LastNightData(today[MetricKeys.SLEEP_END]?.value?.toLong())
         SleepHeartRateCard(today[MetricKeys.SLEEP_START]?.value?.toLong(), today[MetricKeys.SLEEP_END]?.value?.toLong())
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -162,8 +171,9 @@ fun SleepScreen() {
                 Row2("Efficiency", if (asleep != null && awake != null && asleep + awake > 0) "%.0f%%".format(100 * asleep / (asleep + awake)) else "—")
             }
         }
-        WakeAlarmCard()
-        History("Time asleep, last 14 nights", days.take(14), MetricKeys.SLEEP_ASLEEP_MS, BloopColors.Sleep, 10 * 3_600_000.0) { fmtDuration(it) }
+        if (pick.isToday) WakeAlarmCard()
+        History("Time asleep, last 14 nights (tap a night to open it)", days.take(14), MetricKeys.SLEEP_ASLEEP_MS, BloopColors.Sleep, 10 * 3_600_000.0,
+            selected = pick.picked, onPick = pick::open) { fmtDuration(it) }
         InfoCard("How sleep is detected", "From wrist motion (arm-angle method of van Hees et al.): the longest quiet period between 18:00 and 14:00, " +
             "with asleep vs awake from 5-minute stillness. Times with the band off your wrist are never counted as sleep. Sleep stages are not estimated: " +
             "a wrist band can't tell them apart reliably.")
@@ -303,7 +313,7 @@ private fun SleepHeartRateCard(startMs: Long?, endMs: Long?) {
     val app = BloopApplication.from(LocalContext.current)
     val address = app.band.status.collectAsState().value.address ?: return
     if (startMs == null || endMs == null || endMs <= startMs) return
-    val sessionsFlow = remember(address) { app.db.sleep().observeRecent(address, 3) }
+    val sessionsFlow = remember(address) { app.db.sleep().observeRecent(address, 20) }
     val sessions by sessionsFlow.collectAsState(initial = emptyList())
     val session = sessions.firstOrNull { it.startUtcMs == startMs } ?: sessions.firstOrNull { it.endUtcMs > startMs && it.startUtcMs < endMs }
     val data by produceState<Pair<List<HrPoint>, List<Pair<Long, Long>>>?>(null, address, startMs, endMs, session?.id) {
@@ -317,7 +327,7 @@ private fun SleepHeartRateCard(startMs: Long?, endMs: Long?) {
             val d = data
             when {
                 d == null -> Text("Loading…", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                d.first.isEmpty() -> Text("No heart rate for last night's sleep on the phone yet.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                d.first.isEmpty() -> Text("No heart rate for this sleep on the phone.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                 else -> {
                     val (hr, wake) = d
                     // lowest / highest of 1-minute averages, so a single noisy reading doesn't set them
@@ -487,7 +497,8 @@ internal fun ZoneBar(label: String, range: String, minutes: Double?, top: Double
 /** One bar per day for [key]; days without a value are shown as an empty slot. */
 @Composable
 private fun History(title: String, days: List<Pair<LocalDate, Map<String, MetricValueEntity>>>, key: String, color: Color, max: Double?,
-                    colorOf: ((Double) -> Color)? = null, fmt: (Double) -> String) {
+                    colorOf: ((Double) -> Color)? = null, selected: LocalDate? = null, onPick: ((LocalDate) -> Unit)? = null,
+                    fmt: (Double) -> String) {
     val vals = days.mapNotNull { it.second[key]?.value }
     if (vals.isEmpty()) return
     val top = max ?: (vals.max() * 1.1)
@@ -497,7 +508,11 @@ private fun History(title: String, days: List<Pair<LocalDate, Map<String, Metric
             val d = DateTimeFormatter.ofPattern("EEE d")
             days.forEach { (date, m) ->
                 val v = m[key]?.value
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val rowMod = Modifier.fillMaxWidth()
+                    .then(if (date == selected) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
+                    .then(if (onPick != null && v != null) Modifier.clickable { onPick(date) } else Modifier)
+                    .padding(vertical = 3.dp)
+                Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
                     Text(date.format(d), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
                     Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
                         if (v != null) Box(Modifier.fillMaxWidth((v / top).toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(colorOf?.invoke(v) ?: color, RoundedCornerShape(4.dp)))
@@ -539,9 +554,9 @@ private fun fmtClock(epochMs: Double): String =
 // ------------------------------------------------------------------ building blocks
 
 @Composable
-internal fun Page(content: @Composable () -> Unit) {
+internal fun Page(scroll: ScrollState? = null, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll ?: rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) { content(); Spacer(Modifier.height(8.dp)) }
 }
@@ -593,4 +608,50 @@ private fun Ring(color: Color, size: Dp, fraction: Double?, text: String?) = Box
     }
     Text(text ?: "—", style = if (size > 100.dp) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium,
         color = if (text == null) BloopColors.Muted else BloopColors.OnSurface)
+}
+
+
+// ------------------------------------------------------------------ looking at an earlier night
+
+/**
+ * Which night a Sleep / Recovery screen shows: today unless one was tapped in its history list. Held with plain
+ * `remember` (not saveable), so leaving the screen and coming back always starts at today again. Back returns to
+ * today first.
+ */
+internal class PickedDay(val scroll: ScrollState, private val scope: kotlinx.coroutines.CoroutineScope) {
+    var picked by mutableStateOf<LocalDate?>(null)
+        private set
+    val day: LocalDate get() = picked ?: LocalDate.now()
+    val isToday: Boolean get() = picked == null
+
+    fun open(date: LocalDate) {
+        picked = if (date == LocalDate.now()) null else date
+        scope.launch { scroll.animateScrollTo(0) }
+    }
+
+    fun backToToday() = open(LocalDate.now())
+
+    @Composable
+    fun Banner() {
+        val p = picked ?: return
+        CardBox(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Night of " + p.minusDays(1).format(DateTimeFormatter.ofPattern("EEE d MMM")) + " → " + p.format(DateTimeFormatter.ofPattern("EEE d MMM")),
+                        style = MaterialTheme.typography.titleMedium)
+                    Text("You're looking at an earlier night.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                TextButton({ backToToday() }) { Text("Back to today", color = BloopColors.Recovery) }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberPickedDay(): PickedDay {
+    val scroll = rememberScrollState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val p = remember { PickedDay(scroll, scope) }
+    BackHandler(enabled = p.picked != null) { p.backToToday() }
+    return p
 }
