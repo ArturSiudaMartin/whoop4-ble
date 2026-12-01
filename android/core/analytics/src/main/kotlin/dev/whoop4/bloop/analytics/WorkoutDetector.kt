@@ -8,12 +8,12 @@ package dev.whoop4.bloop.analytics
  *
  * Gaps in the data: a run (above or below) is broken by a gap longer than [runGapMs]; while in a workout, no data
  * for longer than [stopGapMs] (band off, out of range and nothing stored) ends it at the last sample.
- * Workouts shorter than [minDurationMs] are dropped (a flight of stairs, a short sprint for the bus).
+ * Workouts shorter than [minDurationMs] (15 min, the user's rule) are dropped.
  * A workout still going at the newest sample is reported in [Result.inProgressSinceMs], not as a workout.
  */
 object WorkoutDetector {
     const val HOLD_MS = 30_000L
-    const val MIN_DURATION_MS = 5 * 60_000L
+    const val MIN_DURATION_MS = 15 * 60_000L
     const val RUN_GAP_MS = 15_000L
     const val STOP_GAP_MS = 5 * 60_000L
 

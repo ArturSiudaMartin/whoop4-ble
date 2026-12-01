@@ -40,22 +40,27 @@ class WorkoutDetectorTest {
         assertEquals(emptyList<Pair<Long, Long>>(), WorkoutDetector.detect(series(100 to 80, 120 to 140, 100 to 80), thr, later).workouts)
     }
 
+    @Test fun fifteenMinutesIsTheMinimum() {
+        assertEquals(emptyList<Pair<Long, Long>>(), WorkoutDetector.detect(series(100 to 80, 14 * 60 to 140, 100 to 80), thr, later).workouts)
+        assertEquals(1, WorkoutDetector.detect(series(100 to 80, 15 * 60 to 140, 100 to 80), thr, later).workouts.size)
+    }
+
     @Test fun stillGoingIsReportedAsInProgress() {
-        val s = series(100 to 80, 900 to 150)
+        val s = series(100 to 80, 1200 to 150)
         val r = WorkoutDetector.detect(s, thr, s.last().tsMs + 10_000)
         assertEquals(emptyList<Pair<Long, Long>>(), r.workouts)
         assertEquals(at(100), r.inProgressSinceMs)
     }
 
     @Test fun dataStoppingEndsTheWorkoutAtTheLastSample() {
-        val s = series(100 to 80, 900 to 150)
+        val s = series(100 to 80, 1200 to 150)
         val r = WorkoutDetector.detect(s, thr, s.last().tsMs + 3_600_000)
         assertEquals(listOf(at(100) to s.last().tsMs), r.workouts)
     }
 
     @Test fun aLongGapInsideAWorkoutSplitsIt() {
-        val a = series(100 to 80, 600 to 150)
-        val b = series(600 to 150, 100 to 80).map { it.copy(tsMs = it.tsMs + 3_600_000) }
+        val a = series(100 to 80, 1000 to 150)
+        val b = series(1000 to 150, 100 to 80).map { it.copy(tsMs = it.tsMs + 3_600_000) }
         val r = WorkoutDetector.detect(a + b, thr, later)
         assertEquals(2, r.workouts.size)
         assertEquals(a.last().tsMs, r.workouts[0].second)

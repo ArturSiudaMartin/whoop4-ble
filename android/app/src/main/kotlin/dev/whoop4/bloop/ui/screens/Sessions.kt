@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -256,7 +257,7 @@ internal fun SessionsSection(granted: Boolean, onOpen: (Long) -> Unit) {
 // ------------------------------------------------------------------ session detail
 
 @Composable
-fun SessionScreen(id: Long, onClosed: () -> Unit) {
+fun SessionScreen(id: Long, onClosed: () -> Unit, onUploadStrava: (Long) -> Unit = {}) {
     val ctx = LocalContext.current
     val app = BloopApplication.from(ctx)
     val session by remember(id) { app.db.activities().observe(id) }.collectAsState(initial = null)
@@ -277,7 +278,9 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
     var selectedZone by remember { mutableStateOf<Int?>(null) }
     var stravaState by remember { mutableStateOf<String?>(null) }
     var stravaBusy by remember { mutableStateOf(false) }
-    var stravaId by remember(id) { mutableStateOf(app.settings.stravaActivity(id)) }
+    // Re-read on return from the in-app Strava page, which stores the new activity's ID.
+    val resumed = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState().value
+    var stravaId by remember(id, resumed) { mutableStateOf(app.settings.stravaActivity(id)) }
 
     val a = session ?: return Page { Text("Loading…", color = BloopColors.Muted) }
     val type = Activities.of(a.type)
@@ -384,12 +387,11 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
                     running -> Text("End the activity first.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                     stats == null -> Text("Nothing to export until there is heart-rate data.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                     stravaAthlete == null -> {
-                        PrimaryButton("Upload to Strava", color = Color(0xFFFC5200)) {
-                            uploadHelper(ctx, a, hr, stats)?.let { stravaState = it }
-                        }
-                        Text("Saves the activity to Downloads/Bloop and opens a short guide to Strava's upload page. " +
-                            "Strava only allows automatic uploads with its paid developer access (Strava card on the Device screen).",
+                        PrimaryButton("Upload to Strava", color = Color(0xFFFC5200)) { onUploadStrava(a.id) }
+                        Text("Opens Strava's upload page inside Bloop: sign in once, tap Choose files and Bloop gives it this activity, then tap Save & View. " +
+                            "Strava doesn't allow apps to press that last button for you without its paid developer access.",
                             color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                        TextButton({ uploadHelper(ctx, a, hr, stats)?.let { stravaState = it } }) { Text("Use the browser instead", color = BloopColors.Muted) }
                     }
                     stravaId != null -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
