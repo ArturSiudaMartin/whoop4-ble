@@ -24,6 +24,7 @@ class BloopApplication : Application() {
     lateinit var analytics: AnalyticsRunner; private set
     lateinit var strava: Strava; private set
     lateinit var updater: Updater; private set
+    lateinit var autoWorkouts: AutoWorkouts; private set
 
     override fun onCreate() {
         super.onCreate()
@@ -43,6 +44,7 @@ class BloopApplication : Application() {
         analytics = AnalyticsRunner(db, settings, log)
         strava = Strava(settings, log)
         updater = Updater(this, settings, log)
+        autoWorkouts = AutoWorkouts(db, settings, analytics, log)
 
         scope.launch { db.syncRuns().markInterrupted(System.currentTimeMillis()).takeIf { it > 0 }?.let { log.w("$it interrupted sync run(s) marked PARTIAL") } }
         // Live measurements are stored as they arrive.
@@ -92,6 +94,7 @@ class BloopApplication : Application() {
                 else db.samples().earliest(a, dev.whoop4.bloop.data.SampleSource.HISTORICAL) ?: return@launch
             analytics.recompute(a, from)
             settings.analyticsBackfilled = true
+            detectWorkouts(a, now - 2 * DAY_MS)
         }
         scope.launch {
             var wasSyncing = false
@@ -106,6 +109,7 @@ class BloopApplication : Application() {
                         val from = db.samples().earliestInRun(run) ?: return@launch
                         analytics.recompute(a, from)
                         settings.analyticsBackfilled = true
+                        detectWorkouts(a, from)
                     }
                 }
                 wasSyncing = s.syncing
@@ -117,9 +121,14 @@ class BloopApplication : Application() {
     fun recomputeToday() {
         scope.launch {
             val a = band.status.value.address ?: return@launch
-            analytics.recompute(a, java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+            val midnight = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+            analytics.recompute(a, midnight)
+            detectWorkouts(a, midnight)
         }
     }
+
+    private suspend fun detectWorkouts(device: String, from: Long) =
+        runCatching { autoWorkouts.detect(device, from) }.onFailure { log.w("auto-detect failed: ${it.javaClass.simpleName}: ${it.message}") }
 
     /** Recompute from the day containing [fromUtcMs] (e.g. after an activity was added, retyped or deleted). */
     fun recomputeFrom(fromUtcMs: Long) {
@@ -230,6 +239,28 @@ class Settings(c: Context) {
     /** Strava activity ID a session was uploaded as, or null. */
     fun stravaActivity(sessionId: Long): Long? = p.getLong("strava_$sessionId", 0).takeIf { it > 0 }
     fun setStravaActivity(sessionId: Long, activityId: Long?) = p.edit().putLong("strava_$sessionId", activityId ?: 0).apply()
+    /** Detected activities not yet announced by the Home pop-up. */
+    var unseenAutoActivities: List<Long>
+        get() = p.getString("unseenAuto", "")!!.split(",").mapNotNull { it.toLongOrNull() }
+        set(v) = p.edit().putString("unseenAuto", v.distinct().joinToString(",")).apply()
+    /** Detected activities the user deleted (start..end), so they aren't detected again. */
+    var rejectedAutoActivities: List<Pair<Long, Long>>
+        get() = p.getString("rejectedAuto", "")!!.split(",").mapNotNull { r ->
+            r.split("-").takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { x -> b.toLongOrNull()?.let { y -> x to y } } }
+        }
+        set(v) = p.edit().putString("rejectedAuto", v.joinToString(",") { "${it.first}-${it.second}" }).apply()
+    /** Workouts are detected only after this time (set a week back on the first run). */
+    var autoDetectSince: Long?
+        get() = p.getLong("autoDetectSince", 0).takeIf { it > 0 }
+        set(v) = p.edit().putLong("autoDetectSince", v ?: 0).apply()
+    /** The one-off test pop-up (0.6.0) was shown. */
+    var testPopupShown: Boolean
+        get() = p.getBoolean("testPopupShown", false)
+        set(v) = p.edit().putBoolean("testPopupShown", v).apply()
+    /** Version whose update pop-up the user closed with "Later" (it then shows again only for a newer one). */
+    var updatePopupDismissed: String?
+        get() = p.getString("updatePopupDismissed", null)
+        set(v) = p.edit().putString("updatePopupDismissed", v).apply()
     /** When Bloop last asked GitHub for a newer release (epoch ms). */
     var updateLastCheck: Long
         get() = p.getLong("updateLastCheck", 0)

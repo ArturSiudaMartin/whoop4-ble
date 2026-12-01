@@ -54,7 +54,11 @@ object Activities {
         ActivityType("other", "Other", "heart", "Workout"),
     )
 
-    private val byKey = all.associateBy { it.key }
+    /** A detected workout whose type the user hasn't chosen yet. Not offered in the picker. */
+    const val GENERIC = "activity"
+    private val generic = ActivityType(GENERIC, "Activity", "heart", "Workout")
+
+    private val byKey = all.associateBy { it.key } + (GENERIC to generic)
 
     fun of(key: String?): ActivityType = byKey[key] ?: byKey.getValue("other")
 

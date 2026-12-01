@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -133,7 +134,7 @@ internal fun SessionsSection(granted: Boolean, onOpen: (Long) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     var addingPast by remember { mutableStateOf(false) }
     val now by produceState(System.currentTimeMillis()) { while (true) { delay(1_000); value = System.currentTimeMillis() } }
-    val recent = all.map { it.type }.distinct().filter { it != "workout" }.take(4).map { Activities.of(it) }
+    val recent = all.map { it.type }.distinct().filter { it != "workout" && it != Activities.GENERIC }.take(4).map { Activities.of(it) }
 
     CardBox(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -259,6 +260,7 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
     val ctx = LocalContext.current
     val app = BloopApplication.from(ctx)
     val session by remember(id) { app.db.activities().observe(id) }.collectAsState(initial = null)
+    LaunchedEffect(id) { app.autoWorkouts.markSeen(listOf(id)) }   // opened: no pop-up for it any more
     val address = app.band.status.collectAsState().value.address
     val maxFlow = remember(address) { address?.let { app.db.metrics().observe(it, MetricKeys.ZONE_MAX, 1) } ?: flowOf(emptyList()) }
     val storedMax by maxFlow.collectAsState(initial = emptyList())
@@ -318,6 +320,14 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
                     color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
             }
             Text("Change", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+        }
+        if (a.type == Activities.GENERIC) CardBox(Modifier.fillMaxWidth().clickable { changingType = true }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Detected automatically", style = MaterialTheme.typography.titleMedium)
+                Text("Bloop saw your heart rate stay in zone 1 or above for this time. What was it?",
+                    color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                PrimaryButton("Choose activity type") { changingType = true }
+            }
         }
         // Strain ("14.9") needs a character more than the BPM tiles, so it gets a wider share of the row.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -428,7 +438,7 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
         onDismissRequest = { deleting = false },
         title = { Text("Delete this activity?") },
         text = { Text("Only the activity is removed from Bloop (not from Strava). Its heart-rate data stays on the phone.") },
-        confirmButton = { TextButton({ deleting = false; app.scope.launch { app.db.activities().delete(a.id); app.settings.setStravaActivity(a.id, null); app.recomputeFrom(a.startUtcMs) }; onClosed() }) { Text("Delete", color = BloopColors.Strain) } },
+        confirmButton = { TextButton({ deleting = false; app.scope.launch { app.db.activities().delete(a.id); app.autoWorkouts.rejected(a); app.settings.setStravaActivity(a.id, null); app.recomputeFrom(a.startUtcMs) }; onClosed() }) { Text("Delete", color = BloopColors.Strain) } },
         dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
         containerColor = BloopColors.Surface,
     )
@@ -791,17 +801,17 @@ internal fun StravaCard(app: BloopApplication) = CardBox(Modifier.fillMaxWidth()
 
 // ------------------------------------------------------------------ formatting
 
-private fun clock(ms: Long): String =
+internal fun clock(ms: Long): String =
     Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
 
-private fun dayLabel(d: LocalDate): String =
+internal fun dayLabel(d: LocalDate): String =
     when (d) {
         LocalDate.now() -> "Today"
         LocalDate.now().minusDays(1) -> "Yesterday"
         else -> d.format(DateTimeFormatter.ofPattern("EEE d MMM"))
     }
 
-private fun elapsed(ms: Long): String {
+internal fun elapsed(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s < 3600) "%d:%02d".format(s / 60, s % 60) else "%dh %02dm".format(s / 3600, (s % 3600) / 60)
 }

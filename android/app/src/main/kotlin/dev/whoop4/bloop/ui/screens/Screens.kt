@@ -87,9 +87,10 @@ private fun nightsWithBaseline(days: List<Pair<LocalDate, Map<String, MetricValu
     days.count { it.second.containsKey(MetricKeys.HRV_LN_RMSSD) && it.second.containsKey(MetricKeys.RHR) }
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(onOpenSession: (Long) -> Unit = {}) {
     val days = rememberDays()
     val today = days.firstOrNull()?.takeIf { it.first == LocalDate.now() }?.second.orEmpty()
+    HomePopups(onOpenSession)
     Page {
         UpdateCard(onlyWhenAvailable = true)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {

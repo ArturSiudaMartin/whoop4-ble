@@ -102,7 +102,7 @@ fun BloopApp() {
         },
     ) { padding ->
         NavHost(nav, startDestination = Dest.Home.route, modifier = Modifier.padding(padding)) {
-            composable(Dest.Home.route) { HomeScreen() }
+            composable(Dest.Home.route) { HomeScreen(onOpenSession = { id -> nav.navigate("session/$id") { launchSingleTop = true } }) }
             composable(Dest.Recovery.route) { RecoveryScreen() }
             composable(Dest.Sleep.route) { SleepScreen() }
             composable(Dest.Strain.route) { StrainScreen() }
