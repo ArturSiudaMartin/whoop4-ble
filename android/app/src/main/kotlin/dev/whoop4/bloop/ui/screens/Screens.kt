@@ -93,7 +93,7 @@ fun HomeScreen() {
     Page {
         UpdateCard(onlyWhenAvailable = true)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-            RingTile("Recovery", BloopColors.Recovery, today[MetricKeys.RECOVERY]?.let { it.value / 100 }, today[MetricKeys.RECOVERY]?.let { "%.0f%%".format(it.value) }, Modifier.weight(1f))
+            RingTile("Recovery", recoveryColor(today[MetricKeys.RECOVERY]?.value), today[MetricKeys.RECOVERY]?.let { it.value / 100 }, today[MetricKeys.RECOVERY]?.let { "%.0f%%".format(it.value) }, Modifier.weight(1f))
             RingTile("Strain", BloopColors.Caution, today[MetricKeys.STRAIN]?.let { it.value / 21 }, today[MetricKeys.STRAIN]?.let { "%.1f".format(it.value) }, Modifier.weight(1f))
             RingTile("Sleep", BloopColors.Sleep, today[MetricKeys.SLEEP_PERFORMANCE]?.value, today[MetricKeys.SLEEP_PERFORMANCE]?.let { "%.0f%%".format(it.value * 100) }, Modifier.weight(1f))
         }
@@ -122,7 +122,10 @@ fun RecoveryScreen() {
     val today = days.firstOrNull()?.takeIf { it.first == LocalDate.now() }?.second.orEmpty()
     val baseline = days.drop(1).take(RecoveryModel.BASELINE_DAYS)
     Page {
-        BigRing("Recovery", BloopColors.Recovery, today[MetricKeys.RECOVERY]?.let { it.value / 100 }, today[MetricKeys.RECOVERY]?.let { "%.0f%%".format(it.value) })
+        val rec = today[MetricKeys.RECOVERY]?.value
+        BigRing("Recovery", recoveryColor(rec), rec?.let { it / 100 }, rec?.let { "%.0f%%".format(it) })
+        rec?.let { Text(recoveryMeaning(it), color = recoveryColor(it), style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
         if (today[MetricKeys.RECOVERY] == null) CalibratingNote(nightsWithBaseline(days))
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -133,7 +136,7 @@ fun RecoveryScreen() {
                 MetricRow("Sleep performance", today[MetricKeys.SLEEP_PERFORMANCE]) { "%.0f%%".format(it * 100) }
             }
         }
-        History("Last 14 days", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0) { "%.0f%%".format(it) }
+        History("Last 14 days", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0, colorOf = ::recoveryColor) { "%.0f%%".format(it) }
         History("HRV", days.take(14), MetricKeys.HRV_RMSSD, BloopColors.Recovery, null) { "%.0f ms".format(it) }
         InfoCard("How recovery works", "Last night's HRV (ln RMSSD) and resting heart rate as z-scores against your previous 28 days, plus sleep performance, " +
             "mapped to 1–99 %. 50 % is a typical night for you. Shown once ${RecoveryModel.MIN_NIGHTS} nights have HRV and resting HR.")
@@ -482,7 +485,8 @@ internal fun ZoneBar(label: String, range: String, minutes: Double?, top: Double
 
 /** One bar per day for [key]; days without a value are shown as an empty slot. */
 @Composable
-private fun History(title: String, days: List<Pair<LocalDate, Map<String, MetricValueEntity>>>, key: String, color: Color, max: Double?, fmt: (Double) -> String) {
+private fun History(title: String, days: List<Pair<LocalDate, Map<String, MetricValueEntity>>>, key: String, color: Color, max: Double?,
+                    colorOf: ((Double) -> Color)? = null, fmt: (Double) -> String) {
     val vals = days.mapNotNull { it.second[key]?.value }
     if (vals.isEmpty()) return
     val top = max ?: (vals.max() * 1.1)
@@ -495,13 +499,32 @@ private fun History(title: String, days: List<Pair<LocalDate, Map<String, Metric
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(date.format(d), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
                     Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
-                        if (v != null) Box(Modifier.fillMaxWidth((v / top).toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(color, RoundedCornerShape(4.dp)))
+                        if (v != null) Box(Modifier.fillMaxWidth((v / top).toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(colorOf?.invoke(v) ?: color, RoundedCornerShape(4.dp)))
                     }
                     Text(v?.let(fmt) ?: "—", modifier = Modifier.width(72.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
+}
+
+/**
+ * Recovery bands (WHOOP-style): green 67–100 % high readiness, yellow 34–66 % moderate, red 0–33 % low.
+ * Judged on the rounded value shown on screen, so "67%" is always green. Null (no score) stays the neutral green.
+ */
+internal fun recoveryColor(pct: Double?): Color {
+    val r = pct?.let { Math.round(it) } ?: return BloopColors.Recovery
+    return when {
+        r >= 67 -> BloopColors.Recovery
+        r >= 34 -> BloopColors.Caution
+        else -> BloopColors.Strain
+    }
+}
+
+private fun recoveryMeaning(pct: Double): String = when (Math.round(pct)) {
+    in 67..100 -> "High readiness: well rested and primed for strenuous workouts or a demanding day."
+    in 34..66 -> "Moderate readiness: suited to moderate activity or steady training."
+    else -> "Low readiness: rest or light recovery. Poor sleep, high prior strain, stress, alcohol or illness can cause this."
 }
 
 private fun fmtDuration(ms: Double): String {
