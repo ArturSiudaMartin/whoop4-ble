@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload to Strava · Bloop</title>
+<!--
+  Strava upload helper for Bloop. Bloop saves an activity as a .tcx file in Downloads/Bloop and opens this page
+  with the details in the query string (file, title, sport, when, dur, avg, max). Everything stays in the browser;
+  the upload itself is done by the user on strava.com, as Strava's terms require without an API subscription.
+-->
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --fg: #15171c; --muted: #6b7280; --line: #e3e5ea;
+    --strava: #fc5200; --ok: #15803d; --btn-fg: #fff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1115; --card: #181b21; --fg: #eceef2; --muted: #9aa1ad; --line: #2a2e37; --ok: #4ade80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  .summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .summary b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .summary span { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  ol { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+  ol > li { counter-increment: step; position: relative; padding-left: 40px; margin-bottom: 18px; }
+  ol > li:last-child { margin-bottom: 0; }
+  ol > li::before {
+    content: counter(step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%;
+    background: var(--fg); color: var(--bg); font-weight: 600; font-size: 14px; display: grid; place-items: center;
+  }
+  ol > li.done::before { content: "✓"; background: var(--ok); }
+  .step-title { font-weight: 600; margin-bottom: 4px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 14px; word-break: break-all; }
+  .btn {
+    display: block; width: 100%; margin-top: 10px; padding: 14px; border: 0; border-radius: 12px; font: inherit; font-weight: 600;
+    text-align: center; text-decoration: none; cursor: pointer; background: var(--strava); color: var(--btn-fg);
+  }
+  .copy { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .copy span { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .copy button { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Upload to Strava</h1>
+  <p class="sub" id="when">From Bloop</p>
+
+  <div class="card summary" id="stats" hidden>
+    <div><b id="dur">–</b><span>Time</span></div>
+    <div><b id="avg">–</b><span>Avg BPM</span></div>
+    <div><b id="max">–</b><span>Max BPM</span></div>
+  </div>
+
+  <div class="card">
+    <ol>
+      <li class="done">
+        <div class="step-title">File saved</div>
+        <div class="muted">Bloop saved it as <code id="file">Downloads/Bloop/…tcx</code></div>
+      </li>
+      <li>
+        <div class="step-title">Open Strava's upload page</div>
+        <div class="muted">Sign in to Strava there if it asks.</div>
+        <a class="btn" href="https://www.strava.com/upload/select" target="_blank" rel="noopener">Open Strava upload</a>
+        <details>
+          <summary>Strava shows "Get the app" instead?</summary>
+          <p class="muted">Open the browser menu (⋮), tick <b>Desktop site</b>, then tap the button again. Strava's file upload is only on its website, not in the Strava app.</p>
+        </details>
+      </li>
+      <li>
+        <div class="step-title">Choose the file</div>
+        <div class="muted">Tap <b>Choose files</b>, open <b>Downloads → Bloop</b> and pick <code id="file2">the newest .tcx</code>.</div>
+      </li>
+      <li>
+        <div class="step-title">Name it and save</div>
+        <div class="muted">Strava fills in the time and heart rate. Paste the title and set the sport:</div>
+        <div class="copy"><span id="copyTitle">Workout</span><button type="button" data-copy="copyTitle">Copy</button></div>
+        <div class="copy"><span id="sport">Workout</span><button type="button" data-copy="sport">Copy</button></div>
+        <div class="muted" style="margin-top:6px">Then tap <b>Save &amp; View</b>.</div>
+      </li>
+    </ol>
+  </div>
+
+  <p class="muted">This page only shows the details Bloop sent in its link; nothing is uploaded from here. Strava's terms don't allow apps to upload automatically without its paid developer access, so the upload is done by you on strava.com.</p>
+</main>
+<script>
+  const q = new URLSearchParams(location.search);
+  const set = (id, v) => { if (v) document.getElementById(id).textContent = v; };
+  const title = q.get("title");
+  set("title", title ? "Upload “" + title + "”" : null);
+  set("copyTitle", title);
+  set("when", q.get("when"));
+  set("sport", q.get("sport"));
+  const file = q.get("file");
+  if (file) { set("file", "Downloads/Bloop/" + file); set("file2", file); }
+  if (q.get("dur") || q.get("avg") || q.get("max")) {
+    document.getElementById("stats").hidden = false;
+    set("dur", q.get("dur")); set("avg", q.get("avg")); set("max", q.get("max"));
+  }
+  for (const b of document.querySelectorAll("button[data-copy]")) {
+    b.addEventListener("click", async () => {
+      const text = document.getElementById(b.dataset.copy).textContent;
+      try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+      catch { b.textContent = "Select it"; }
+      setTimeout(() => (b.textContent = "Copy"), 1500);
+    });
+  }
+</script>
+</body>
+</html>

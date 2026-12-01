@@ -383,8 +383,14 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
                 when {
                     running -> Text("End the activity first.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                     stats == null -> Text("Nothing to export until there is heart-rate data.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                    stravaAthlete == null -> Text("To upload straight to Strava, connect it on the Device screen (Strava card). " +
-                        "You can also share a TCX file and upload it at strava.com → Upload activity.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                    stravaAthlete == null -> {
+                        PrimaryButton("Upload to Strava", color = Color(0xFFFC5200)) {
+                            uploadHelper(ctx, a, hr, stats)?.let { stravaState = it }
+                        }
+                        Text("Saves the activity to Downloads/Bloop and opens a short guide to Strava's upload page. " +
+                            "Strava only allows automatic uploads with its paid developer access (Strava card on the Device screen).",
+                            color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                    }
                     stravaId != null -> {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("On Strava", color = BloopColors.Recovery)
@@ -442,6 +448,46 @@ fun SessionScreen(id: Long, onClosed: () -> Unit) {
         dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
         containerColor = BloopColors.Surface,
     )
+}
+
+/** Strava's upload helper page on the GitHub Pages site (web/strava.html). */
+private const val STRAVA_HELPER = "https://artursiudamartin.github.io/whoop4-ble/web/strava.html"
+
+/**
+ * Saves the activity as a .tcx in Downloads/Bloop and opens the upload helper page with its details.
+ * Returns an error message, or null when the page was opened.
+ */
+private fun uploadHelper(ctx: Context, a: ActivitySessionEntity, hr: List<HrPoint>, stats: SessionStats?): String? {
+    if (android.os.Build.VERSION.SDK_INT < 29) { shareTcx(ctx, a, hr); return null }   // no MediaStore Downloads before Android 10
+    val type = Activities.of(a.type)
+    val date = Instant.ofEpochMilli(a.startUtcMs).atZone(ZoneId.systemDefault()).toLocalDate()
+    val name = "bloop-${type.key}-$date-${a.id}.tcx"
+    val saved = runCatching {
+        val r = ctx.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/vnd.garmin.tcx+xml")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Bloop")
+        }
+        // Replace an earlier save of the same activity instead of piling up "name (1).tcx" copies.
+        r.delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} = ?", arrayOf(name))
+        val uri = r.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("could not create the file")
+        r.openOutputStream(uri)!!.use { it.write(Tcx.build(a, hr, type).toByteArray()) }
+    }
+    saved.exceptionOrNull()?.let { return "Couldn't save the file: ${it.message}" }
+    val end = a.endUtcMs ?: a.startUtcMs
+    val sport = type.strava.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+    val url = Uri.parse(STRAVA_HELPER).buildUpon()
+        .appendQueryParameter("file", name)
+        .appendQueryParameter("title", a.title())
+        .appendQueryParameter("sport", sport)
+        .appendQueryParameter("when", dayLabel(date) + ", " + clock(a.startUtcMs) + "–" + clock(end))
+        .appendQueryParameter("dur", elapsed(end - a.startUtcMs))
+        .apply { stats?.let { appendQueryParameter("avg", "%.0f".format(it.avg)); appendQueryParameter("max", it.max.toString()) } }
+        .build()
+    ctx.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return null
 }
 
 private fun shareTcx(ctx: Context, a: ActivitySessionEntity, hr: List<HrPoint>) {
