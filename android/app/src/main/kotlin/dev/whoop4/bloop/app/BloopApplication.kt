@@ -57,6 +57,7 @@ class BloopApplication : Application() {
         settings.bandAddress?.let { band.selectBand(it, settings.bandName) }
         scheduleAnalytics()
         WakeAlarm.reschedule(this)
+        AutoSync.reschedule(this)
     }
 
     /** Why the previous process ended (killed by the system, crash, user swipe…), from Android 11 on. */
@@ -149,6 +150,7 @@ class BloopApplication : Application() {
     fun chooseBand(address: String, name: String?) {
         settings.bandAddress = address; settings.bandName = name
         band.selectBand(address, name)
+        AutoSync.reschedule(this)
         scope.launch {
             val now = System.currentTimeMillis()
             val d = db.devices().get(address)
@@ -198,6 +200,14 @@ class Settings(c: Context) {
     var sleepNeedHours: Double
         get() = p.getFloat("sleepNeedHours", 8f).toDouble()
         set(v) = p.edit().putFloat("sleepNeedHours", v.toFloat()).apply()
+    /** Sync in the background every hour (AutoSync). On unless the user turns it off. */
+    var autoSyncEnabled: Boolean
+        get() = p.getBoolean("autoSyncEnabled", true)
+        set(v) = p.edit().putBoolean("autoSyncEnabled", v).apply()
+    /** When the next scheduled sync is planned (epoch ms), 0 = none. */
+    var autoSyncNextAt: Long
+        get() = p.getLong("autoSyncNextAt", 0)
+        set(v) = p.edit().putLong("autoSyncNextAt", v).apply()
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarmEnabled", false)
         set(v) = p.edit().putBoolean("alarmEnabled", v).apply()

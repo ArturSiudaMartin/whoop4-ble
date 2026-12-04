@@ -78,7 +78,7 @@ class WakeAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         when (intent.action) {
             WakeAlarm.ACTION_FIRE -> WakeAlarm.fire(c)
-            else -> WakeAlarm.reschedule(c)   // BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, exact-alarm permission granted
+            else -> { WakeAlarm.reschedule(c); AutoSync.reschedule(c) }   // BOOT_COMPLETED, TIME_SET, TIMEZONE_CHANGED, exact-alarm permission granted
         }
     }
 }

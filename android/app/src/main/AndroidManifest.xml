@@ -12,7 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Wake alarm (band buzz): exact wake-up at the chosen time (band vibrates, phone silent), restored after a reboot -->
+    <!-- Wake alarm (band buzz) and hourly auto sync: exact wake-up at the chosen time (band vibrates, phone silent), restored after a reboot -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -65,6 +65,8 @@
         </receiver>
 
         <receiver android:name=".app.UpdateResultReceiver" android:exported="false" />
+        <!-- Hourly background sync (rescheduled after a reboot by WakeAlarmReceiver) -->
+        <receiver android:name=".app.AutoSyncReceiver" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

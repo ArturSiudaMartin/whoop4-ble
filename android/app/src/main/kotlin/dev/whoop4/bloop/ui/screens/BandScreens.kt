@@ -211,6 +211,7 @@ fun DeviceScreen() {
     var scanning by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     var readOnly by remember { mutableStateOf(app.settings.readOnlySync) }
+    var autoSync by remember { mutableStateOf(app.settings.autoSyncEnabled) }
     val devices by app.db.devices().observeAll().collectAsStateWithLifecycle(emptyList())
     val device = devices.firstOrNull { it.address == s.address }
     val runs by remember(s.address) { s.address?.let { app.db.syncRuns().observeRecent(it, 5) } ?: flowOf(emptyList()) }
@@ -264,6 +265,16 @@ fun DeviceScreen() {
                             color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                     }
                     Switch(readOnly, onCheckedChange = { readOnly = it; app.settings.readOnlySync = it }, enabled = !s.syncing,
+                        colors = SwitchDefaults.colors(checkedTrackColor = BloopColors.Recovery))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Sync every hour", style = MaterialTheme.typography.bodyMedium)
+                        Text(if (autoSync) app.settings.autoSyncNextAt.takeIf { it > 0 }?.let { "Next: ${fmtTime(it)}" } ?: "Syncs in the background, also with the app closed."
+                             else "Off: syncs only when you tap Sync now.",
+                            color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(autoSync, onCheckedChange = { autoSync = it; app.settings.autoSyncEnabled = it; dev.whoop4.bloop.app.AutoSync.reschedule(ctx, fromNow = true) },
                         colors = SwitchDefaults.colors(checkedTrackColor = BloopColors.Recovery))
                 }
                 if (s.syncing) PrimaryButton("Stop sync", color = BloopColors.Strain) { confirmStop = true }

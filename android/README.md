@@ -110,7 +110,7 @@ Tested remotely: the user installs a build, tries it, and shares the **debug log
   - Device screen: permissions, find/choose band, connect/disconnect, battery, Sync now / Stop, a read-only switch,
     progress, sync history, and the debug log with Share and Clear.
   - Live screen: Go live / Stop, HR, last RR, source, a 3-minute sparkline, and an explanation when no HR arrives.
-- **Not yet:** scheduled background syncs every few hours (Phase 10). Syncs are started by hand for now.
+- **Scheduled syncs (Phase 10, 0.7.0):** Bloop syncs in the background every hour (exact, Doze-proof alarm → foreground service → connect, download, disconnect), also with the app closed and after a reboot. Skipped while a sync runs, while the band buzzes, or within 15 min of a completed sync. Switch: Device → Sync → "Sync every hour" (on by default).
 
 ### What Phase 8 contains (v0.3.0)
 

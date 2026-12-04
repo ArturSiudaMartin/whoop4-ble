@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 /**
  * Connected-device foreground service: keeps the process alive while Bloop is connected, live or syncing,
  * so a sync or live session continues with the screen off or another app open. It stops itself as soon as
- * nothing is active. (Scheduled background syncs arrive in Phase 10.)
+ * nothing is active. Hourly background syncs (AutoSync) start it from their alarm.
  */
 class BandService : Service() {
     private var watcher: Job? = null
