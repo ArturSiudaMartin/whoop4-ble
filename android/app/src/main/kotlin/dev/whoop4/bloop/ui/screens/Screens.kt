@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import dev.whoop4.bloop.analytics.Recovery as RecoveryModel
 import dev.whoop4.bloop.analytics.HrPoint
 import dev.whoop4.bloop.analytics.SleepConsistency
+import dev.whoop4.bloop.analytics.SleepDebt
 import dev.whoop4.bloop.app.BloopApplication
 import dev.whoop4.bloop.app.MetricKeys
 import dev.whoop4.bloop.data.MetricKind
@@ -172,10 +173,14 @@ fun SleepScreen() {
                 Row2("Efficiency", if (asleep != null && awake != null && asleep + awake > 0) "%.0f%%".format(100 * asleep / (asleep + awake)) else "—")
             }
         }
+        SleepDebtCard(days, pick)
         ConsistencyCard(days, pick)
         if (pick.isToday) WakeAlarmCard()
         History("Time asleep, last 14 nights (tap a night to open it)", days.take(14), MetricKeys.SLEEP_ASLEEP_MS, BloopColors.Sleep, 10 * 3_600_000.0,
             selected = pick.picked, onPick = pick::open) { fmtDuration(it) }
+        InfoCard("How sleep debt works", "Each night you sleep less than your sleep need (Device → Profile) adds the difference to your debt, " +
+            "and each night you sleep more pays it back. Debt never drops below zero: extra sleep can't be saved up for later. Only the last " +
+            "${SleepDebt.WINDOW_NIGHTS} nights count, and nights without data change nothing. The need for your next sleep is your normal need plus the debt.")
         InfoCard("How sleep consistency works", "How alike the clock times of your last ${SleepConsistency.WINDOW_DAYS} nights were. Every pair of nights " +
             "is compared on the clock: the time both were asleep divided by the time either was. Same bedtime and wake time every night = 100 %. " +
             "Needs ${SleepConsistency.MIN_NIGHTS} of the last ${SleepConsistency.WINDOW_DAYS} nights. Spread is how far bedtimes (or wake times) " +
@@ -724,6 +729,69 @@ private fun ConsistencyCard(days: List<Pair<LocalDate, Map<String, MetricValueEn
                             style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+            }
+        }
+    }
+}
+
+
+// ------------------------------------------------------------------ sleep debt
+
+/** Green under 1 h, yellow under 3 h, red from 3 h. */
+internal fun debtColor(ms: Long): Color = when {
+    ms < 3_600_000L -> BloopColors.Recovery
+    ms < 3 * 3_600_000L -> BloopColors.Caution
+    else -> BloopColors.Strain
+}
+
+@Composable
+private fun SleepDebtCard(days: List<Pair<LocalDate, Map<String, MetricValueEntity>>>, pick: PickedDay) {
+    val app = BloopApplication.from(LocalContext.current)
+    val needMs = (app.settings.sleepNeedHours * 3_600_000).toLong()
+    val asleep = remember(days) {
+        days.mapNotNull { (d, m) -> m[MetricKeys.SLEEP_ASLEEP_MS]?.value?.toLong()?.let { d to it } }.toMap()
+    }
+    val r = remember(asleep, pick.day, needMs) { SleepDebt.compute(asleep, pick.day, needMs) }
+    val fmt = DateTimeFormatter.ofPattern("EEE d")
+    CardBox(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sleep debt", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(if (asleep.isEmpty()) "—" else if (r.debtMs == 0L) "None" else fmtDuration(r.debtMs.toDouble()),
+                    style = MaterialTheme.typography.headlineMedium, color = if (asleep.isEmpty()) BloopColors.Muted else debtColor(r.debtMs))
+            }
+            Row2("Your usual sleep need", fmtDuration(needMs.toDouble()))
+            Row2(if (pick.isToday) "Sleep needed tonight" else "Sleep needed the next night", fmtDuration(r.nextNeedMs.toDouble()),
+                valueColor = if (r.debtMs > 0) debtColor(r.debtMs) else BloopColors.OnSurface)
+            if (r.entries.any { it.asleepMs != null }) {
+                Spacer(Modifier.height(4.dp))
+                Text("Last ${SleepDebt.WINDOW_NIGHTS} nights (tap one to open it)", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth()) {
+                    val st = MaterialTheme.typography.labelSmall
+                    Text("Night", color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = st)
+                    Text("Asleep", color = BloopColors.Muted, modifier = Modifier.weight(1f), style = st)
+                    Text("Added / paid", color = BloopColors.Muted, modifier = Modifier.width(92.dp), textAlign = TextAlign.End, style = st)
+                    Text("Debt", color = BloopColors.Muted, modifier = Modifier.width(72.dp), textAlign = TextAlign.End, style = st)
+                }
+                r.entries.asReversed().forEach { e ->
+                    val rowMod = Modifier.fillMaxWidth()
+                        .then(if (e.date == pick.picked) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
+                        .then(if (e.asleepMs != null) Modifier.clickable { pick.open(e.date) } else Modifier)
+                        .padding(vertical = 3.dp)
+                    val st = MaterialTheme.typography.bodyMedium
+                    Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
+                        Text(e.date.format(fmt), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = st)
+                        Text(e.asleepMs?.let { fmtDuration(it.toDouble()) } ?: "no data", modifier = Modifier.weight(1f), style = st,
+                            color = if (e.asleepMs == null) BloopColors.Muted else BloopColors.OnSurface)
+                        val c = e.changeMs
+                        Text(when { e.asleepMs == null -> "—"; c > 0 -> "+" + fmtDuration(c.toDouble()); c < 0 -> "−" + fmtDuration(-c.toDouble()); else -> "0" },
+                            color = when { c > 0 -> BloopColors.Strain; c < 0 -> BloopColors.Recovery; else -> BloopColors.Muted },
+                            modifier = Modifier.width(92.dp), textAlign = TextAlign.End, style = st)
+                        Text(if (e.debtAfterMs == 0L) "0" else fmtDuration(e.debtAfterMs.toDouble()), modifier = Modifier.width(72.dp),
+                            textAlign = TextAlign.End, style = st)
+                    }
+                }
+                Text("Red = debt added that night, green = debt paid back.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
             }
         }
     }
