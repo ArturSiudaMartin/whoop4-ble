@@ -195,11 +195,14 @@ fun SleepScreen() {
 fun StrainScreen() {
     val app = BloopApplication.from(LocalContext.current)
     val days = rememberDays()
-    val today = days.firstOrNull()?.takeIf { it.first == LocalDate.now() }?.second.orEmpty()
+    val pick = rememberPickedDay()
+    val today = days.firstOrNull { it.first == pick.day }?.second.orEmpty()
+    val dayWord = if (pick.isToday) "today" else "that day"
     val maxBpm = today[MetricKeys.ZONE_MAX]?.value
     val restBpm = today[MetricKeys.ZONE_REST]?.value
     val custom = app.settings.zoneBounds
-    Page {
+    Page(pick.scroll) {
+        pick.Banner(dayLabel = true)
         BigRing("Strain", BloopColors.Caution, today[MetricKeys.STRAIN]?.let { it.value / 21 }, today[MetricKeys.STRAIN]?.let { "%.1f".format(it.value) })
         if (today[MetricKeys.STRAIN] == null) Text(
             "Strain needs a resting heart rate (one synced night) and either your age (Device screen → Profile) or 3 days of data.",
@@ -207,7 +210,7 @@ fun StrainScreen() {
         )
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Time in heart-rate zones today", style = MaterialTheme.typography.titleMedium)
+                Text("Time in heart-rate zones $dayWord", style = MaterialTheme.typography.titleMedium)
                 val zoneColors = listOf(BloopColors.Muted, BloopColors.Sleep, BloopColors.Recovery, BloopColors.Caution, BloopColors.Strain)
                 val mins = (1..5).map { today[MetricKeys.zoneMinutes(it)]?.value }
                 val top = mins.filterNotNull().maxOrNull()?.coerceAtLeast(1.0) ?: 1.0
@@ -226,7 +229,7 @@ fun StrainScreen() {
         }
         CardBox(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Today's data", style = MaterialTheme.typography.titleMedium)
+                Text(if (pick.isToday) "Today's data" else "That day's data", style = MaterialTheme.typography.titleMedium)
                 Row2("Heart rate recorded", today[MetricKeys.STRAIN_DATA_MIN]?.let { fmtMinutes(it.value) } ?: "—")
                 today[MetricKeys.STRAIN_LIVE_MIN]?.takeIf { it.value >= 1 }?.let { Row2("   of which from live readings", fmtMinutes(it.value)) }
                 Row2("Latest reading", today[MetricKeys.STRAIN_LAST_MS]?.let { fmtClock(it.value) } ?: "—")
@@ -243,10 +246,11 @@ fun StrainScreen() {
                 Text("Minutes only count once the band's data is on the phone: sync after a workout (or record it with Go live). " +
                     "If strain looks off, check the max and resting heart rate used above.",
                     color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                SecondaryButton("Recalculate today", Modifier.fillMaxWidth()) { app.recomputeToday() }
+                if (pick.isToday) SecondaryButton("Recalculate today", Modifier.fillMaxWidth()) { app.recomputeToday() }
             }
         }
-        History("Last 14 days", days.take(14), MetricKeys.STRAIN, BloopColors.Caution, 21.0) { "%.1f".format(it) }
+        History("Last 14 days (tap a day to open it)", days.take(14), MetricKeys.STRAIN, BloopColors.Caution, 21.0,
+            selected = pick.picked, onPick = pick::open) { "%.1f".format(it) }
         InfoCard("How strain works", "Every second of the day is weighted by how hard your heart works: heart-rate reserve, " +
             "(HR − resting) / (max − resting), with Banister's TRIMP weighting, so a minute near max counts about 7× a brisk walk and " +
             "sitting adds nothing. The total is mapped to 0–21 on a curve tuned to read like WHOOP's day strain: an ordinary day ≈ 6, " +
@@ -643,14 +647,15 @@ internal class PickedDay(val scroll: ScrollState, private val scope: kotlinx.cor
     fun backToToday() = open(LocalDate.now())
 
     @Composable
-    fun Banner() {
+    fun Banner(dayLabel: Boolean = false) {
         val p = picked ?: return
         CardBox(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Night of " + p.minusDays(1).format(DateTimeFormatter.ofPattern("EEE d MMM")) + " → " + p.format(DateTimeFormatter.ofPattern("EEE d MMM")),
+                    Text(if (dayLabel) p.format(DateTimeFormatter.ofPattern("EEEE d MMM"))
+                        else "Night of " + p.minusDays(1).format(DateTimeFormatter.ofPattern("EEE d MMM")) + " → " + p.format(DateTimeFormatter.ofPattern("EEE d MMM")),
                         style = MaterialTheme.typography.titleMedium)
-                    Text("You're looking at an earlier night.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (dayLabel) "You're looking at an earlier day." else "You're looking at an earlier night.", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
                 }
                 TextButton({ backToToday() }) { Text("Back to today", color = BloopColors.Recovery) }
             }
