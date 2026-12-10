@@ -25,6 +25,8 @@ object BloopIcons {
     val Strain = icon("strain", "M13,3 L5,13 H11 L10,21 L19,10 H13 Z")
     val Live = icon("live", "M3,12 H7 L9.5,6 L14,18 L16.5,12 H21")
     val Back = icon("back", "M15,5 L8,12 L15,19")
+    /** Points down; rotated 180° when a section is open. */
+    val Chevron = icon("chevron", "M6,9 L12,15 L18,9")
     /** Three sliders: device & app settings. */
     val Settings = icon(
         "settings",

@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -145,9 +146,9 @@ fun RecoveryScreen() {
                 MetricRow("Sleep performance", today[MetricKeys.SLEEP_PERFORMANCE]) { "%.0f%%".format(it * 100) }
             }
         }
-        History("Last 14 days (tap a day to open it)", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0, colorOf = ::recoveryColor,
+        History("Recovery, last 14 days", days.take(14), MetricKeys.RECOVERY, BloopColors.Recovery, 100.0, colorOf = ::recoveryColor,
             selected = pick.picked, onPick = pick::open) { "%.0f%%".format(it) }
-        History("HRV", days.take(14), MetricKeys.HRV_RMSSD, BloopColors.Recovery, null, selected = pick.picked, onPick = pick::open) { "%.0f ms".format(it) }
+        History("HRV, last 14 days", days.take(14), MetricKeys.HRV_RMSSD, BloopColors.Recovery, null, selected = pick.picked, onPick = pick::open) { "%.0f ms".format(it) }
         InfoCard("How recovery works", "Last night's HRV (ln RMSSD) and resting heart rate as z-scores against your previous 28 days, plus sleep performance, " +
             "mapped to 1–99 %. 50 % is a typical night for you. Shown once ${RecoveryModel.MIN_NIGHTS} nights have HRV and resting HR.")
     }
@@ -176,15 +177,15 @@ fun SleepScreen() {
         SleepDebtCard(days, pick)
         ConsistencyCard(days, pick)
         if (pick.isToday) WakeAlarmCard()
-        History("Time asleep, last 14 nights (tap a night to open it)", days.take(14), MetricKeys.SLEEP_ASLEEP_MS, BloopColors.Sleep, 10 * 3_600_000.0,
+        History("Time asleep, last 14 nights", days.take(14), MetricKeys.SLEEP_ASLEEP_MS, BloopColors.Sleep, 10 * 3_600_000.0,
             selected = pick.picked, onPick = pick::open) { fmtDuration(it) }
         InfoCard("How sleep debt works", "Each night you sleep less than your sleep need (Device → Profile) adds the difference to your debt, " +
             "and each night you sleep more pays it back. Debt never drops below zero: extra sleep can't be saved up for later. Only the last " +
             "${SleepDebt.WINDOW_NIGHTS} nights count, and nights without data change nothing. The need for your next sleep is your normal need plus the debt.")
-        InfoCard("How sleep consistency works", "How alike the clock times of your last ${SleepConsistency.WINDOW_DAYS} nights were. Every pair of nights " +
-            "is compared on the clock: the time both were asleep divided by the time either was. Same bedtime and wake time every night = 100 %. " +
-            "Needs ${SleepConsistency.MIN_NIGHTS} of the last ${SleepConsistency.WINDOW_DAYS} nights. Spread is how far bedtimes (or wake times) " +
-            "typically sit from their average.")
+        InfoCard("How sleep consistency works", "Like WHOOP's: how likely you are to be asleep (or awake) at the same time as the day before, " +
+            "over the last ${SleepConsistency.WINDOW_DAYS} days. Each minute of a day is compared with the same minute 24 hours earlier, and the share that " +
+            "match is put on the Sleep Regularity Index scale: same bedtime and wake time every day = 100 %, random sleep times = 0 %. " +
+            "85 %+ is optimal, 70–84 % sufficient, under 70 % poor. Only back-to-back nights are compared.")
         InfoCard("How sleep is detected", "From wrist motion (arm-angle method of van Hees et al.): the longest quiet period between 18:00 and 14:00, " +
             "with asleep vs awake from 5-minute stillness. Times with the band off your wrist are never counted as sleep. Sleep stages are not estimated: " +
             "a wrist band can't tell them apart reliably.")
@@ -249,7 +250,7 @@ fun StrainScreen() {
                 if (pick.isToday) SecondaryButton("Recalculate today", Modifier.fillMaxWidth()) { app.recomputeToday() }
             }
         }
-        History("Last 14 days (tap a day to open it)", days.take(14), MetricKeys.STRAIN, BloopColors.Caution, 21.0,
+        History("Strain, last 14 days", days.take(14), MetricKeys.STRAIN, BloopColors.Caution, 21.0,
             selected = pick.picked, onPick = pick::open) { "%.1f".format(it) }
         InfoCard("How strain works", "Every second of the day is weighted by how hard your heart works: heart-rate reserve, " +
             "(HR − resting) / (max − resting), with Banister's TRIMP weighting, so a minute near max counts about 7× a brisk walk and " +
@@ -518,23 +519,48 @@ private fun History(title: String, days: List<Pair<LocalDate, Map<String, Metric
     if (vals.isEmpty()) return
     val top = max ?: (vals.max() * 1.1)
     CardBox(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            val d = DateTimeFormatter.ofPattern("EEE d")
-            days.forEach { (date, m) ->
-                val v = m[key]?.value
-                val rowMod = Modifier.fillMaxWidth()
-                    .then(if (date == selected) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
-                    .then(if (onPick != null && v != null) Modifier.clickable { onPick(date) } else Modifier)
-                    .padding(vertical = 3.dp)
-                Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
-                    Text(date.format(d), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
-                    Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
-                        if (v != null) Box(Modifier.fillMaxWidth((v / top).toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(colorOf?.invoke(v) ?: color, RoundedCornerShape(4.dp)))
+        Dropdown(title, summary = "avg " + fmt(vals.average()), titleStyle = MaterialTheme.typography.titleMedium) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (onPick != null) Text("Tap a day to open it.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                val d = DateTimeFormatter.ofPattern("EEE d")
+                days.forEach { (date, m) ->
+                    val v = m[key]?.value
+                    val rowMod = Modifier.fillMaxWidth()
+                        .then(if (date == selected) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
+                        .then(if (onPick != null && v != null) Modifier.clickable { onPick(date) } else Modifier)
+                        .padding(vertical = 3.dp)
+                    Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
+                        Text(date.format(d), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
+                        Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
+                            if (v != null) Box(Modifier.fillMaxWidth((v / top).toFloat().coerceIn(0.02f, 1f)).height(8.dp).background(colorOf?.invoke(v) ?: color, RoundedCornerShape(4.dp)))
+                        }
+                        Text(v?.let(fmt) ?: "—", modifier = Modifier.width(72.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
                     }
-                    Text(v?.let(fmt) ?: "—", modifier = Modifier.width(72.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+        }
+    }
+}
+
+/**
+ * A section that starts closed: tap the header (title, optional [summary], chevron) to show or hide [content].
+ * Used for every long list so the screens stay short.
+ */
+@Composable
+internal fun Dropdown(title: String, summary: String? = null, titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+                      content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    Column {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = titleStyle, modifier = Modifier.weight(1f),
+                color = if (titleStyle == MaterialTheme.typography.titleMedium) BloopColors.OnSurface else BloopColors.Muted)
+            if (summary != null) Text(summary, color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.Icon(dev.whoop4.bloop.ui.BloopIcons.Chevron, contentDescription = if (open) "Hide" else "Show",
+                tint = BloopColors.Muted, modifier = Modifier.padding(start = 6.dp).size(20.dp).graphicsLayer { rotationZ = turn })
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Column(Modifier.padding(top = 4.dp)) { content() }
         }
     }
 }
@@ -675,11 +701,16 @@ internal fun rememberPickedDay(): PickedDay {
 
 // ------------------------------------------------------------------ sleep consistency
 
-/** Green 80+ (very consistent), yellow 60–79, red below 60. */
+/** WHOOP's bands: green 85+ (optimal), yellow 70–84 (sufficient), red below 70 (poor). */
 internal fun consistencyColor(pct: Double): Color = when {
-    Math.round(pct) >= 80 -> BloopColors.Recovery
-    Math.round(pct) >= 60 -> BloopColors.Caution
+    Math.round(pct) >= 85 -> BloopColors.Recovery
+    Math.round(pct) >= 70 -> BloopColors.Caution
     else -> BloopColors.Strain
+}
+
+private fun clockOf(minAfterNoon: Double): String {
+    val m = ((Math.round(minAfterNoon) + 12 * 60) % 1440 + 1440) % 1440
+    return "%02d:%02d".format(m / 60, m % 60)
 }
 
 @Composable
@@ -695,11 +726,7 @@ private fun ConsistencyCard(days: List<Pair<LocalDate, Map<String, MetricValueEn
         val newest = LocalDate.now(zone)
         (0L until 14L).map { newest.minusDays(it) }.map { it to SleepConsistency.score(nights, it, zone) }
     }
-    val r = SleepConsistency.score(nights, pick.day, zone)
-    fun clockOf(minAfterNoon: Double): String {
-        val m = ((Math.round(minAfterNoon) + 12 * 60) % 1440 + 1440) % 1440
-        return "%02d:%02d".format(m / 60, m % 60)
-    }
+    val r = remember(nights, pick.day) { SleepConsistency.score(nights, pick.day, zone) }
     CardBox(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -708,33 +735,79 @@ private fun ConsistencyCard(days: List<Pair<LocalDate, Map<String, MetricValueEn
                     color = r?.let { consistencyColor(it.score) } ?: BloopColors.Muted)
             }
             if (r == null) {
-                Text("Needs sleep on ${SleepConsistency.MIN_NIGHTS} of the last ${SleepConsistency.WINDOW_DAYS} nights, including this one.",
+                Text("Needs this night, the night before and one more back-to-back pair in the last ${SleepConsistency.WINDOW_DAYS} days.",
                     color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
             } else {
+                Text(consistencyMeaning(r.score), color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                ConsistencyChart(r)
                 Row2("Average bedtime", clockOf(r.avgBedMin) + "  (± ${Math.round(r.bedtimeSdMin)} min)")
                 Row2("Average wake time", clockOf(r.avgWakeMin) + "  (± ${Math.round(r.wakeSdMin)} min)")
-                Text("Over the last ${r.nights} nights.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Row2("Same state as the day before", "%.0f%% of minutes".format(r.matchPct))
             }
-            if (history.any { it.second != null }) {
-                Spacer(Modifier.height(4.dp))
-                Text("Last 14 nights (tap one to open it)", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
-                val fmt = DateTimeFormatter.ofPattern("EEE d")
-                history.forEach { (date, res) ->
-                    val rowMod = Modifier.fillMaxWidth()
-                        .then(if (date == pick.picked) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
-                        .then(if (res != null) Modifier.clickable { pick.open(date) } else Modifier)
-                        .padding(vertical = 3.dp)
-                    Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
-                        Text(date.format(fmt), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
-                        Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
-                            if (res != null) Box(Modifier.fillMaxWidth((res.score / 100).toFloat().coerceIn(0.02f, 1f)).height(8.dp)
-                                .background(consistencyColor(res.score), RoundedCornerShape(4.dp)))
+            if (history.any { it.second != null }) Dropdown("Last 14 nights") {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Tap a night to open it.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
+                    val fmt = DateTimeFormatter.ofPattern("EEE d")
+                    history.forEach { (date, res) ->
+                        val rowMod = Modifier.fillMaxWidth()
+                            .then(if (date == pick.picked) Modifier.background(BloopColors.SurfaceHigh, RoundedCornerShape(6.dp)) else Modifier)
+                            .then(if (res != null) Modifier.clickable { pick.open(date) } else Modifier)
+                            .padding(vertical = 3.dp)
+                        Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
+                            Text(date.format(fmt), color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = MaterialTheme.typography.bodyMedium)
+                            Box(Modifier.weight(1f).height(8.dp).background(BloopColors.SurfaceHigh, RoundedCornerShape(4.dp))) {
+                                if (res != null) Box(Modifier.fillMaxWidth((res.score / 100).toFloat().coerceIn(0.02f, 1f)).height(8.dp)
+                                    .background(consistencyColor(res.score), RoundedCornerShape(4.dp)))
+                            }
+                            Text(res?.let { "%.0f%%".format(it.score) } ?: "—", modifier = Modifier.width(72.dp), textAlign = TextAlign.End,
+                                style = MaterialTheme.typography.bodyMedium)
                         }
-                        Text(res?.let { "%.0f%%".format(it.score) } ?: "—", modifier = Modifier.width(72.dp), textAlign = TextAlign.End,
-                            style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
+        }
+    }
+}
+
+private fun consistencyMeaning(pct: Double): String = when (Math.round(pct)) {
+    in 85..100 -> "Optimal: you fall asleep and wake up at nearly the same times each day."
+    in 70..84 -> "Sufficient: your sleep times shift a little from day to day."
+    else -> "Poor: your sleep times vary a lot. Regular bed and wake times help recovery."
+}
+
+/**
+ * The window's nights as bars on one clock (WHOOP-style): one row per day, oldest at the top, the axis spanning
+ * the earliest bedtime to the latest wake time with an hour of margin.
+ */
+@Composable
+private fun ConsistencyChart(r: SleepConsistency.Result) {
+    val present = r.window.mapNotNull { it.second }
+    val lo = (kotlin.math.floor((present.minOf { it.first } - 60) / 60) * 60)
+    val hi = (kotlin.math.ceil((present.maxOf { it.second } + 60) / 60) * 60)
+    val span = (hi - lo).coerceAtLeast(60.0)
+    val fmt = DateTimeFormatter.ofPattern("EEE")
+    val barColor = consistencyColor(r.score)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        r.window.forEach { (date, w) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(date.format(fmt), color = BloopColors.Muted, modifier = Modifier.width(40.dp), style = MaterialTheme.typography.labelSmall)
+                Canvas(Modifier.weight(1f).height(14.dp)) {
+                    val h = size.height
+                    drawRoundRect(BloopColors.SurfaceHigh, size = size, cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+                    if (w != null) {
+                        val x0 = ((w.first - lo) / span * size.width).toFloat()
+                        val x1 = ((w.second - lo) / span * size.width).toFloat()
+                        drawRoundRect(barColor, topLeft = Offset(x0, 0f), size = Size((x1 - x0).coerceAtLeast(h), h),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2))
+                    }
+                }
+                Text(w?.let { clockOf(it.first) + "–" + clockOf(it.second) } ?: "no data", color = BloopColors.Muted,
+                    modifier = Modifier.width(92.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        Row(Modifier.padding(start = 40.dp, end = 92.dp)) {
+            Text(clockOf(lo), color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+            Text(clockOf(hi), color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -768,9 +841,8 @@ private fun SleepDebtCard(days: List<Pair<LocalDate, Map<String, MetricValueEnti
             Row2("Your usual sleep need", fmtDuration(needMs.toDouble()))
             Row2(if (pick.isToday) "Sleep needed tonight" else "Sleep needed the next night", fmtDuration(r.nextNeedMs.toDouble()),
                 valueColor = if (r.debtMs > 0) debtColor(r.debtMs) else BloopColors.OnSurface)
-            if (r.entries.any { it.asleepMs != null }) {
-                Spacer(Modifier.height(4.dp))
-                Text("Last ${SleepDebt.WINDOW_NIGHTS} nights (tap one to open it)", color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+            if (r.entries.any { it.asleepMs != null }) Dropdown("Last ${SleepDebt.WINDOW_NIGHTS} nights") { Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Tap a night to open it.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth()) {
                     val st = MaterialTheme.typography.labelSmall
                     Text("Night", color = BloopColors.Muted, modifier = Modifier.width(64.dp), style = st)
@@ -797,7 +869,7 @@ private fun SleepDebtCard(days: List<Pair<LocalDate, Map<String, MetricValueEnti
                     }
                 }
                 Text("Red = debt added that night, green = debt paid back.", color = BloopColors.Muted, style = MaterialTheme.typography.labelSmall)
-            }
+            } }
         }
     }
 }

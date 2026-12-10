@@ -111,6 +111,7 @@ Tested remotely: the user installs a build, tries it, and shares the **debug log
     progress, sync history, and the debug log with Share and Clear.
   - Live screen: Go live / Stop, HR, last RR, source, a 3-minute sparkline, and an explanation when no HR arrives.
 - **Scheduled syncs (Phase 10, 0.7.0):** Bloop syncs in the background every hour (exact, Doze-proof alarm → foreground service → connect, download, disconnect), also with the app closed and after a reboot. Skipped while a sync runs, while the band buzzes, or within 15 min of a completed sync. Switch: Device → Sync → "Sync every hour" (on by default).
+- **Sleep consistency (0.7.3):** WHOOP-style: the Sleep Regularity Index over the last 4 days (each minute asleep/awake compared with the same minute 24 h earlier, 200·P − 100), with a chart of the 4 nights. Long lists (14-day histories, sleep debt nights) are collapsed into tap-to-open dropdowns.
 
 ### What Phase 8 contains (v0.3.0)
 
