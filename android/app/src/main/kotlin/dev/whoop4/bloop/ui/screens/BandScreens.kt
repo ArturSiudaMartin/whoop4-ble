@@ -212,6 +212,7 @@ fun DeviceScreen() {
     var confirmStop by remember { mutableStateOf(false) }
     var readOnly by remember { mutableStateOf(app.settings.readOnlySync) }
     var autoSync by remember { mutableStateOf(app.settings.autoSyncEnabled) }
+    var batteryAlert by remember { mutableStateOf(app.settings.batteryAlertEnabled) }
     val devices by app.db.devices().observeAll().collectAsStateWithLifecycle(emptyList())
     val device = devices.firstOrNull { it.address == s.address }
     val runs by remember(s.address) { s.address?.let { app.db.syncRuns().observeRecent(it, 5) } ?: flowOf(emptyList()) }
@@ -230,6 +231,15 @@ fun DeviceScreen() {
                 Row2("Band", s.name ?: s.address ?: "none chosen")
                 if (s.address != null) Row2("Address", s.address!!)
                 Row2("Battery", device?.lastBatteryPct?.let { "%.0f%% (%s)".format(it, fmtTime(device.lastBatteryAtUtcMs)) } ?: "not reported yet")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Low battery alert", style = MaterialTheme.typography.bodyMedium)
+                        Text(if (batteryAlert) "Notifies you once when the band drops below ${dev.whoop4.bloop.app.BatteryAlert.LOW_PCT.toInt()} %." else "Off.",
+                            color = BloopColors.Muted, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(batteryAlert, onCheckedChange = { batteryAlert = it; app.settings.batteryAlertEnabled = it; if (it) app.settings.batteryAlerted = false },
+                        colors = SwitchDefaults.colors(checkedTrackColor = BloopColors.Recovery))
+                }
                 s.error?.takeIf { s.connection == ConnectionState.ERROR }?.let { Text(it, color = BloopColors.Strain, style = MaterialTheme.typography.bodyMedium) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SecondaryButton(if (s.address == null) "Find band" else "Change band", Modifier.weight(1f), enabled = granted && !s.syncing) { scanning = true }

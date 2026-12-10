@@ -54,6 +54,12 @@ class BloopApplication : Application() {
                 runCatching { ingest.ingestLive(a, m, System.currentTimeMillis()) }.onFailure { log.w("storing live HR failed: ${it.message}") }
             }
         }
+        // Low-battery notification, from each new battery reading.
+        scope.launch {
+            db.devices().observeAll().collect { list ->
+                list.forEach { d -> runCatching { BatteryAlert.check(this@BloopApplication, d) }.onFailure { log.w("battery alert failed: ${it.message}") } }
+            }
+        }
         settings.bandAddress?.let { band.selectBand(it, settings.bandName) }
         scheduleAnalytics()
         WakeAlarm.reschedule(this)
@@ -208,6 +214,18 @@ class Settings(c: Context) {
     var autoSyncNextAt: Long
         get() = p.getLong("autoSyncNextAt", 0)
         set(v) = p.edit().putLong("autoSyncNextAt", v).apply()
+    /** Notify when the band's battery drops below 25 % (BatteryAlert). On unless the user turns it off. */
+    var batteryAlertEnabled: Boolean
+        get() = p.getBoolean("batteryAlertEnabled", true)
+        set(v) = p.edit().putBoolean("batteryAlertEnabled", v).apply()
+    /** The low-battery notification was posted and the band hasn't been charged since. */
+    var batteryAlerted: Boolean
+        get() = p.getBoolean("batteryAlerted", false)
+        set(v) = p.edit().putBoolean("batteryAlerted", v).apply()
+    /** Time of the newest battery reading already checked (epoch ms). */
+    var batteryAlertLastAt: Long
+        get() = p.getLong("batteryAlertLastAt", 0)
+        set(v) = p.edit().putLong("batteryAlertLastAt", v).apply()
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarmEnabled", false)
         set(v) = p.edit().putBoolean("alarmEnabled", v).apply()
