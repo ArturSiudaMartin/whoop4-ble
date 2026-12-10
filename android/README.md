@@ -113,6 +113,7 @@ Tested remotely: the user installs a build, tries it, and shares the **debug log
 - **Scheduled syncs (Phase 10, 0.7.0):** Bloop syncs in the background every hour (exact, Doze-proof alarm → foreground service → connect, download, disconnect), also with the app closed and after a reboot. Skipped while a sync runs, while the band buzzes, or within 15 min of a completed sync. Switch: Device → Sync → "Sync every hour" (on by default).
 - **Sleep consistency (0.7.3):** WHOOP-style: the Sleep Regularity Index over the last 4 days (each minute asleep/awake compared with the same minute 24 h earlier, 200·P − 100), with a chart of the 4 nights. Long lists (14-day histories, sleep debt nights) are collapsed into tap-to-open dropdowns.
 - **Low battery alert (0.7.4):** a notification once when a fresh battery reading (from a sync or live session) is under 25 %; armed again after the band is back at 30 % or more. Switch: Device → Band → "Low battery alert" (on by default).
+- **Charging alerts (0.7.5):** "Band is charging" when a battery reading is 2+ points above the previous one, and "Band fully charged" at 99 %+; the Device screen shows "· charging". Inferred from the level (no charging flag is decoded), so it shows at the next sync. Switch: Device → Band → "Charging alerts".
 
 ### What Phase 8 contains (v0.3.0)
 

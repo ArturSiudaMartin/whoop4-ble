@@ -226,6 +226,20 @@ class Settings(c: Context) {
     var batteryAlertLastAt: Long
         get() = p.getLong("batteryAlertLastAt", 0)
         set(v) = p.edit().putLong("batteryAlertLastAt", v).apply()
+    /** Notify when the band starts charging and when it's full (BatteryAlert). On by default. */
+    var batteryChargeAlertEnabled: Boolean
+        get() = p.getBoolean("batteryChargeAlertEnabled", true)
+        set(v) = p.edit().putBoolean("batteryChargeAlertEnabled", v).apply()
+    /** Previous battery reading (%), to see the level rise on the charger. */
+    var batteryLastPct: Double
+        get() = p.getFloat("batteryLastPct", -1f).toDouble()
+        set(v) = p.edit().putFloat("batteryLastPct", v.toFloat()).apply()
+    var batteryCharging: Boolean
+        get() = p.getBoolean("batteryCharging", false)
+        set(v) = p.edit().putBoolean("batteryCharging", v).apply()
+    var batteryFullAlerted: Boolean
+        get() = p.getBoolean("batteryFullAlerted", false)
+        set(v) = p.edit().putBoolean("batteryFullAlerted", v).apply()
     var alarmEnabled: Boolean
         get() = p.getBoolean("alarmEnabled", false)
         set(v) = p.edit().putBoolean("alarmEnabled", v).apply()
